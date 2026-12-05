@@ -82,7 +82,7 @@ def test_discovery_consolidates_windows_interfaces_without_understating_launch_e
 
     data = catalog()
     tools = {row["name"]: row for row in data["tools"]}
-    assert data["tool_count"] == 41 and data["backend_count"] == 68
+    assert data["tool_count"] == 42 and data["backend_count"] == 69
     assert "computer_execute" not in tools and "computer_utilities" not in tools
     assert tools["computer_process"]["annotations"]["destructiveHint"] is True
     assert tools["computer_process"]["annotations"]["openWorldHint"] is True

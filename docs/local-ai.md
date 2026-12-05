@@ -4,7 +4,7 @@ The new owner-gated `local_ai` tool delegates inference to an already-running lo
 
 ## Use
 
-The Windows owner needs the existing attended computer grant and an explicit per-device MCP owner-tool grant for `local_ai`. Updating the source alone does not issue either grant. Keep PolyStrata bound to loopback. Use Windows system curl.exe; no extra Python package is required.
+The Windows owner needs the existing attended computer grant. For a Cloudflare endpoint using explicit per-device Access grants, include `local_ai` or the particular actions needed. Enrolled owner endpoints use the live Windows permission check. Keep PolyStrata bound to loopback. Use Windows system curl.exe; no extra Python package is required.
 
 - `local_ai(action="models")` checks the loaded model.
 - `local_ai(action="status")` reports context, requests in flight and last decode/prefill metrics.
@@ -17,4 +17,24 @@ The tool refuses busy or unknown activity at admission, shares UDB's supervised 
 
 Prompts are passed as a literal JSON argument to the system curl process (visible to local process inspection); replies go to the existing bounded UDB job log. Do not include credentials or unrelated confidential data. PolyStrata's optional API monitor may retain prompts and replies independently. The tool does not offer arbitrary HTTP requests or execute commands suggested by Qwen.
 
-V1 intentionally supports inference only. Coding agent execution with registered project scopes, OpenCode integration, build/test gates and additional model adapters is a separate follow-up. Windows integration and the actual model must be tested on an enrolled device before production rollout.
+## Project workflow
+
+For endpoints using explicit owner-tool grants, grant `local_ai_project` or selected actions independently of `local_ai`. The workflow needs a locally registered, writable project, an attended computer grant, and an available Windows Sandbox runtime. Each request works on one existing UTF-8 Python source file of up to 8,000 bytes. The complete prompt must also fit the inference limit above. Keep the project tests under `tests/`.
+
+1. Call `local_ai_project(action="start", request_id="project-001", project="example", path="src/example.py", task="Fix empty input handling")`.
+2. Poll `status` with the same request ID. `candidate_ready` includes the proposed diff. The workflow rejects a malformed answer, an ambiguous replacement, or invalid Python syntax.
+3. After reviewing the diff, call `validate`. UDB overlays the proposed content on a source snapshot in Windows Sandbox and runs the existing suite. The default runner is `unittest`. Set `test_runner="pytest"` at `start` to use pytest, or `build_package=true` to require an offline `python -m build --no-isolation` after the tests. Those options use dependencies already available in the selected Sandbox Python runtime. Follow `validation_request_id` with the existing request and job status tools for details.
+4. Once the workflow reports `validated`, call `propose` to request the source write. The existing project write grant or local review applies. UDB checks the tested snapshot and original file hash again before applying the edit and retains the existing backup. Poll `status` until `applied` or `write_failed`.
+
+Validation leaves the host source untouched. Empty or all-skipped suites cannot pass. `cancel` stops active inference through the existing Jobs manager. For a Sandbox or write request already submitted, use the existing local manager and the returned request ID. Workflow receipts live in the current worker. After a restart, inspect previously returned request IDs before resubmitting. An installed Windows/connector smoke test is required to verify the live flow.
+
+### OpenCode
+
+OpenCode can drive the same workflow as a remote MCP client. Add the device MCP URL returned by `udb mcp-config` to the OpenCode project and check the connection. Use an authorized UDB endpoint and the authentication flow configured for it. See [OpenCode MCP setup](https://opencode.ai/docs/mcp-servers/).
+
+```sh
+opencode mcp add udb --url "$UDB_MCP_URL"
+opencode mcp list
+```
+
+Provide the registered project ID, relative Python path and task to OpenCode. Instruct it to use the `local_ai_project` tool for generation, validation and the write proposal. Qwen4 inference runs inside UDB on the enrolled Windows device. The workflow retains UDB's per-action owner grants, Sandbox isolation and source-write checks when invoked by OpenCode.

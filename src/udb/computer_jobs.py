@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import codecs
 import itertools
 import os
 import shutil
@@ -148,7 +149,9 @@ class Jobs:
         )
         self.thread.start()
 
-    def start(self, program, arguments, cwd, timeout_seconds, grant):
+    def start(
+        self, program, arguments, cwd, timeout_seconds, grant, *, before_launch=None
+    ):
         if (
             not isinstance(program, str)
             or not program
@@ -202,6 +205,8 @@ class Jobs:
             output = self.folder / (jid + ".log")
             slot = self.capacity.claim()
             try:
+                if before_launch is not None:
+                    before_launch()
                 proc = self.factory([str(target), *arguments], folder, output)
             except BaseException:
                 slot.close()
@@ -269,7 +274,7 @@ class Jobs:
                 ),
             }
 
-    def process(self, action, job_id="", offset=0, limit=30):
+    def process(self, action, job_id="", offset=0, limit=30, *, utf8_chunks=False):
         with self.lock:
             if action == "list":
                 if type(limit) is not int or not 1 <= limit <= 30:
@@ -303,19 +308,33 @@ class Jobs:
                 )
             # A cursor at the output quota has no possible readable bytes.
             # Avoid opening the log at all for this common completed cursor.
-            if offset == MAX_OUTPUT:
+            chunk_size = min(65536, MAX_OUTPUT - offset)
+            if not chunk_size:
                 data = b""
             else:
                 with row["output"].open("rb") as stream:
                     stream.seek(offset)
-                    data = stream.read(min(65536, MAX_OUTPUT - offset))
+                    data = stream.read(chunk_size + int(utf8_chunks))
+            if utf8_chunks:
+                # A complete code point may straddle two reads. Leave its bytes
+                # for the next cursor, including while the writer is active.
+                final = len(data) <= chunk_size and row["status"] not in (
+                    "running",
+                    "cleanup_failed",
+                )
+                output, consumed = codecs.utf_8_decode(
+                    data[:chunk_size], "replace", final
+                )
+            else:
+                output = data.decode("utf-8", errors="replace")
+                consumed = len(data)
             return dict(
                 job_id=job_id,
                 status=row["status"],
                 exit_code=row["exit_code"],
-                output=data.decode("utf-8", errors="replace"),
+                output=output,
                 offset=offset,
-                next_offset=offset + len(data),
+                next_offset=offset + consumed,
                 encoding="utf-8 with replacement",
                 replay_safe=False,
             )

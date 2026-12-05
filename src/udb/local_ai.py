@@ -43,7 +43,9 @@ def get_json(path):
             raise PolicyError("Invalid local AI status")
         return result
     except (OSError, ValueError, http.client.HTTPException):
-        raise PolicyError("Local AI unavailable or invalid response; inspect server") from None
+        raise PolicyError(
+            "Local AI unavailable or invalid response; inspect server"
+        ) from None
     finally:
         conn.close()
 
@@ -51,8 +53,7 @@ def get_json(path):
 def _metrics(value, keys):
     if not isinstance(value, dict):
         return {}
-    return {key: value[key] for key in keys
-            if type(value.get(key)) in (int, float)}
+    return {key: value[key] for key in keys if type(value.get(key)) in (int, float)}
 
 
 class LocalAI:
@@ -65,79 +66,132 @@ class LocalAI:
 
     def status(self):
         health = self.request("/health")
-        if (health.get("status") != "ok" or health.get("loaded") is not True
-                or health.get("model") != MODEL or health.get("service") != "strata"):
-            raise PolicyError("Expected loaded PolyStrata Qwen4 model on loopback port 8097")
+        if (
+            health.get("status") != "ok"
+            or health.get("loaded") is not True
+            or health.get("model") != MODEL
+            or health.get("service") != "strata"
+        ):
+            raise PolicyError(
+                "Expected loaded PolyStrata Qwen4 model on loopback port 8097"
+            )
         status = self.request("/v1/status")
         return {
             "model": MODEL,
             "loaded": True,
             "max_context": health.get("max_context")
-            if type(health.get("max_context")) is int else None,
+            if type(health.get("max_context")) is int
+            else None,
             "activity": _metrics(status.get("activity"), ("requests", "in_flight")),
-            "last_timings": _metrics(status.get("last_timings"), (
-                "cache_n", "prompt_n", "prompt_per_second", "predicted_n",
-                "predicted_per_second", "draft_n", "draft_n_accepted")),
+            "last_timings": _metrics(
+                status.get("last_timings"),
+                (
+                    "cache_n",
+                    "prompt_n",
+                    "prompt_per_second",
+                    "predicted_n",
+                    "predicted_per_second",
+                    "draft_n",
+                    "draft_n_accepted",
+                ),
+            ),
         }
 
-    def dispatch(self, grant, action, prompt="", request_id="", max_tokens=1024,
-                 timeout_seconds=600, job_id="", offset=0):
+    def dispatch(
+        self,
+        grant,
+        action,
+        prompt="",
+        request_id="",
+        max_tokens=1024,
+        timeout_seconds=600,
+        job_id="",
+        offset=0,
+        *,
+        namespace="chat",
+    ):
         if action not in ACTIONS:
             raise PolicyError("Unknown local AI action")
         if action == "status":
             return self.status()
         if action == "models":
             state = self.status()
-            return {"models": [{"id": state["model"], "max_context": state["max_context"]}]}
+            return {
+                "models": [{"id": state["model"], "max_context": state["max_context"]}]
+            }
         with self.lock:
             if action == "list":
-                return {"jobs": [dict(request_id=key[1], **row["result"])
-                                 for key, row in self.receipts.items() if key[0] == grant]}
+                return {
+                    "jobs": [
+                        dict(request_id=key[2], **row["result"])
+                        for key, row in self.receipts.items()
+                        if key[:2] == (grant, namespace)
+                    ]
+                }
             if action in ("read", "cancel"):
                 if not job_id or not any(
-                    key[0] == grant and row["result"].get("job_id") == job_id
+                    key[:2] == (grant, namespace)
+                    and row["result"].get("job_id") == job_id
                     for key, row in self.receipts.items()
                 ):
                     raise PolicyError("Unknown local AI job for current owner grant")
-                result = self.jobs.process("read" if action == "read" else "stop",
-                                           job_id, offset)
-                if action == "cancel":
-                    result["server_cancel_verified"] = False
-                return result
+                if action == "read":
+                    return self.jobs.process("read", job_id, offset, utf8_chunks=True)
+                result = self.jobs.process("stop", job_id)
+                return dict(result, server_cancel_verified=False)
             if not isinstance(request_id, str) or not re.fullmatch(
-                    r"[A-Za-z0-9_-]{8,80}", request_id):
-                raise PolicyError("chat requires a stable request_id (8..80 safe characters)")
-            if (not isinstance(prompt, str) or not prompt.strip() or "\0" in prompt
-                    or len(prompt.encode("utf-8")) > MAX_PROMPT_BYTES):
+                r"[A-Za-z0-9_-]{8,80}", request_id
+            ):
+                raise PolicyError(
+                    "chat requires a stable request_id (8..80 safe characters)"
+                )
+            if (
+                not isinstance(prompt, str)
+                or not prompt.strip()
+                or "\0" in prompt
+                or len(prompt.encode("utf-8")) > MAX_PROMPT_BYTES
+            ):
                 raise PolicyError("Prompt must contain 1..12000 UTF-8 bytes")
             if type(max_tokens) is not int or not 1 <= max_tokens <= 4096:
                 raise PolicyError("max_tokens must be 1..4096")
             if type(timeout_seconds) is not int or not 5 <= timeout_seconds <= 900:
                 raise PolicyError("timeout_seconds must be 5..900")
-            payload = json.dumps({
-                "model": MODEL, "messages": [{"role": "user", "content": prompt}],
-                "max_tokens": max_tokens, "stream": False, "temperature": 0.2,
-                "reasoning_effort": "low",
-            }, ensure_ascii=False)
+            payload = json.dumps(
+                {
+                    "model": MODEL,
+                    "messages": [{"role": "user", "content": prompt}],
+                    "max_tokens": max_tokens,
+                    "stream": False,
+                    "temperature": 0.2,
+                    "reasoning_effort": "low",
+                },
+                ensure_ascii=False,
+            )
             if len(payload) > 18000:
                 raise PolicyError("Encoded prompt exceeds Windows job argument budget")
             digest = hashlib.sha256(
                 (payload + "\n" + str(timeout_seconds)).encode("utf-8")
             ).hexdigest()
-            key = (grant, request_id)
+            key = (grant, namespace, request_id)
             prior = self.receipts.get(key)
             if prior is not None:
                 if prior["digest"] != digest:
-                    raise PolicyError("Request ID already used with different arguments")
+                    raise PolicyError(
+                        "Request ID already used with different arguments"
+                    )
                 return dict(prior["result"], replayed=False, receipt=True)
             if len(self.receipts) >= MAX_RECEIPTS:
-                raise PolicyError("Local AI receipt limit reached; owner must restart bridge")
+                raise PolicyError(
+                    "Local AI receipt limit reached; owner must restart bridge"
+                )
             # Refuse overlap with our own pending jobs, including uncertain starts.
             for row in self.receipts.values():
                 result = row["result"]
                 jid = result.get("job_id")
                 if result.get("status") == "outcome_unknown":
-                    raise PolicyError("Previous AI launch uncertain; inspect before starting")
+                    raise PolicyError(
+                        "Previous AI launch uncertain; inspect before starting"
+                    )
                 if jid:
                     try:
                         observed = self.jobs.process("read", jid, 0)
@@ -159,18 +213,39 @@ class LocalAI:
                 raise PolicyError("Windows system curl.exe is unavailable")
             cwd = str(self.files.path(str(Path.home())))
             args = [
-                "--disable", "--silent", "--show-error", "--fail-with-body",
-                "--noproxy", "*", "--proto", "=http", "--connect-timeout", "3",
-                "--max-time", str(timeout_seconds), "--header", "Content-Type: application/json",
-                "--data-binary", payload,
+                "--disable",
+                "--silent",
+                "--show-error",
+                "--fail-with-body",
+                "--noproxy",
+                "*",
+                "--proto",
+                "=http",
+                "--connect-timeout",
+                "3",
+                "--max-time",
+                str(timeout_seconds),
+                "--header",
+                "Content-Type: application/json",
+                "--data-binary",
+                payload,
                 f"http://{HOST}:{PORT}/v1/chat/completions",
             ]
-            # Record before launch, and never retry an uncertain side effect.
-            row = {"digest": digest, "result": {"status": "outcome_unknown",
-                                               "replay_safe": False}}
-            self.receipts[key] = row
+            # Record after admission checks, directly before launching curl.
+            row = {
+                "digest": digest,
+                "result": {"status": "outcome_unknown", "replay_safe": False},
+            }
+
+            def remember_launch():
+                self.receipts[key] = row
+
             row["result"] = self.jobs.start(
-                program=str(curl), arguments=args, cwd=cwd,
-                timeout_seconds=timeout_seconds + 5, grant=grant,
+                program=str(curl),
+                arguments=args,
+                cwd=cwd,
+                timeout_seconds=timeout_seconds + 5,
+                grant=grant,
+                before_launch=remember_launch,
             )
             return dict(row["result"], model=MODEL)

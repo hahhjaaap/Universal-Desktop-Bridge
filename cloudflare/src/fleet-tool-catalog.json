@@ -708,6 +708,70 @@
     }
   },
   {
+    "name": "local_ai_project",
+    "description": "Owner-authorized Qwen workflow for one existing Python source file in a registered project. Start with project, path, task and stable request_id. Poll status, review the diff, then request Windows Sandbox validation using unittest or pytest and an optional offline package build. Propose the tested change through existing source-write permissions. Cancel stops only local inference. Never replay an uncertain submission after a worker restart.",
+    "inputSchema": {
+      "properties": {
+        "action": {
+          "enum": [
+            "start",
+            "status",
+            "validate",
+            "propose",
+            "cancel"
+          ],
+          "title": "Action",
+          "type": "string"
+        },
+        "request_id": {
+          "title": "Request Id",
+          "type": "string"
+        },
+        "project": {
+          "default": "",
+          "title": "Project",
+          "type": "string"
+        },
+        "path": {
+          "default": "",
+          "title": "Path",
+          "type": "string"
+        },
+        "task": {
+          "default": "",
+          "title": "Task",
+          "type": "string"
+        },
+        "test_runner": {
+          "default": "unittest",
+          "enum": [
+            "unittest",
+            "pytest"
+          ],
+          "title": "Test Runner",
+          "type": "string"
+        },
+        "build_package": {
+          "default": false,
+          "title": "Build Package",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "action",
+        "request_id"
+      ],
+      "title": "local_ai_projectArguments",
+      "type": "object"
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
     "name": "computer_status",
     "description": "Inspect current-user access and job capacity; brief omits the job list.",
     "inputSchema": {

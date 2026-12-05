@@ -7,7 +7,7 @@ from unittest.mock import Mock
 import pytest
 
 from udb.core import PolicyError
-from udb.local_ai import LocalAI, MODEL
+from udb.local_ai import MODEL, LocalAI
 
 
 @pytest.fixture

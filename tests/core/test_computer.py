@@ -288,6 +288,22 @@ def test_job_tracks_output_exit_and_never_accepts_foreign_pid(jobs):
         manager.process("stop", str(os.getpid()))
 
 
+def test_job_utf8_cursor_leaves_incomplete_code_points_for_next_read(jobs):
+    manager, _, work = jobs
+    jid = launch(manager, work)
+    row = manager.rows[jid]
+    prefix = b"a" * 65535
+    letter = "ệ".encode()
+    row["output"].write_bytes(prefix + letter[:1])
+    first = manager.process("read", jid, utf8_chunks=True)
+    assert first["next_offset"] == len(prefix)
+    assert first["output"] == prefix.decode()
+    row["output"].write_bytes(prefix + letter + b"!")
+    second = manager.process("read", jid, first["next_offset"], utf8_chunks=True)
+    assert second["output"] == "ệ!"
+    assert second["next_offset"] == len(prefix + letter + b"!")
+
+
 def test_revocation_closes_only_owned_job(jobs):
     manager, token, work = jobs
     jid = launch(manager, work)

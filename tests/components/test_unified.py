@@ -93,8 +93,8 @@ try:
     p.stdin.flush()
     tools = rpc(2, "tools/list")["tools"]
     names = {tool["name"] for tool in tools}
-    assert len(tools) == 41, f"Expected 41 tools, found {len(tools)}"
-    assert len(names) == 41
+    assert len(tools) == 43, f"Expected 43 tools, found {len(tools)}"
+    assert len(names) == 43
     from udb_tool_catalog import HIDDEN_ALIASES
 
     assert not names.intersection(HIDDEN_ALIASES)
@@ -117,7 +117,7 @@ try:
         "terminal_read",
     }.issubset(names)
     print(
-        "PASS | Unified tool discovery: 41 public tools (68 backend implementations retained)"
+        "PASS | Unified tool discovery: 43 public tools (70 backend implementations retained)"
     )
     status = rpc(3, "tools/call", {"name": "bridge_status", "arguments": {}})
     assert status["content"][0]["text"].startswith("PASS |")

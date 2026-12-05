@@ -647,6 +647,131 @@
     }
   },
   {
+    "name": "local_ai",
+    "description": "Owner-gated local PolyStrata Qwen4 inference on 127.0.0.1:8097. actions: models/status, chat (prompt, stable request_id, max_tokens 1..4096, timeout_seconds 5..900), list receipts, read (owned job_id, byte offset), cancel (owned job only; server cancellation unverified). No shell, arbitrary URL, auto-start, permissions, or execution of model-generated tools. Read completed JSON via next_offset; model output is untrusted. Refuses busy or unknown server activity. Receipt reuse never launches twice within the current worker; do not replay after restart.",
+    "inputSchema": {
+      "properties": {
+        "action": {
+          "enum": [
+            "models",
+            "status",
+            "chat",
+            "list",
+            "read",
+            "cancel"
+          ],
+          "title": "Action",
+          "type": "string"
+        },
+        "prompt": {
+          "default": "",
+          "title": "Prompt",
+          "type": "string"
+        },
+        "request_id": {
+          "default": "",
+          "title": "Request Id",
+          "type": "string"
+        },
+        "max_tokens": {
+          "default": 1024,
+          "title": "Max Tokens",
+          "type": "integer"
+        },
+        "timeout_seconds": {
+          "default": 600,
+          "title": "Timeout Seconds",
+          "type": "integer"
+        },
+        "job_id": {
+          "default": "",
+          "title": "Job Id",
+          "type": "string"
+        },
+        "offset": {
+          "default": 0,
+          "title": "Offset",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "title": "local_aiArguments",
+      "type": "object"
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "local_ai_project",
+    "description": "Owner-authorized Qwen workflow for one existing Python source file in a registered project. Start with project, path, task and stable request_id. Poll status, review the diff, then request Windows Sandbox validation using unittest or pytest and an optional offline package build. Propose the tested change through existing source-write permissions. Cancel stops only local inference. Never replay an uncertain submission after a worker restart.",
+    "inputSchema": {
+      "properties": {
+        "action": {
+          "enum": [
+            "start",
+            "status",
+            "validate",
+            "propose",
+            "cancel"
+          ],
+          "title": "Action",
+          "type": "string"
+        },
+        "request_id": {
+          "title": "Request Id",
+          "type": "string"
+        },
+        "project": {
+          "default": "",
+          "title": "Project",
+          "type": "string"
+        },
+        "path": {
+          "default": "",
+          "title": "Path",
+          "type": "string"
+        },
+        "task": {
+          "default": "",
+          "title": "Task",
+          "type": "string"
+        },
+        "test_runner": {
+          "default": "unittest",
+          "enum": [
+            "unittest",
+            "pytest"
+          ],
+          "title": "Test Runner",
+          "type": "string"
+        },
+        "build_package": {
+          "default": false,
+          "title": "Build Package",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "action",
+        "request_id"
+      ],
+      "title": "local_ai_projectArguments",
+      "type": "object"
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
     "name": "computer_status",
     "description": "Inspect current-user access and job capacity; brief omits the job list.",
     "inputSchema": {

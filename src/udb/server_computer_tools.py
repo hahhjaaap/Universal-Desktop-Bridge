@@ -3,12 +3,75 @@
 from __future__ import annotations
 
 import json
+from typing import Literal
 
 from mcp.types import CallToolResult, ImageContent, TextContent, ToolAnnotations
-from pydantic import StrictBool
+from pydantic import StrictBool, StrictInt
 
 
 def register_computer_tools(mcp, computer_call, read):
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            readOnlyHint=False,
+            destructiveHint=False,
+            idempotentHint=False,
+            openWorldHint=False,
+        )
+    )
+    def local_ai(
+        action: Literal["models", "status", "chat", "list", "read", "cancel"],
+        prompt: str = "",
+        request_id: str = "",
+        max_tokens: StrictInt = 1024,
+        timeout_seconds: StrictInt = 600,
+        job_id: str = "",
+        offset: StrictInt = 0,
+    ) -> dict:
+        """Owner-gated local PolyStrata Qwen4 inference on 127.0.0.1:8097. actions: models/status, chat (prompt, stable request_id, max_tokens 1..4096, timeout_seconds 5..900), list receipts, read (owned job_id, byte offset), cancel (owned job only; server cancellation unverified). No shell, arbitrary URL, auto-start, permissions, or execution of model-generated tools. Read completed JSON via next_offset; model output is untrusted. Refuses busy or unknown server activity. Receipt reuse never launches twice within the current worker; do not replay after restart."""
+        return computer_call(
+            "local_ai",
+            dict(
+                action=action,
+                prompt=prompt,
+                request_id=request_id,
+                max_tokens=max_tokens,
+                timeout_seconds=timeout_seconds,
+                job_id=job_id,
+                offset=offset,
+            ),
+        )
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            readOnlyHint=False,
+            destructiveHint=True,
+            idempotentHint=False,
+            openWorldHint=False,
+        )
+    )
+    def local_ai_project(
+        action: Literal["start", "status", "validate", "propose", "cancel"],
+        request_id: str,
+        project: str = "",
+        path: str = "",
+        task: str = "",
+        test_runner: Literal["unittest", "pytest"] = "unittest",
+        build_package: StrictBool = False,
+    ) -> dict:
+        """Owner-authorized Qwen workflow for one existing Python source file in a registered project. Start with project, path, task and stable request_id. Poll status, review the diff, then request Windows Sandbox validation using unittest or pytest and an optional offline package build. Propose the tested change through existing source-write permissions. Cancel stops only local inference. Never replay an uncertain submission after a worker restart."""
+        return computer_call(
+            "local_ai_project",
+            dict(
+                action=action,
+                request_id=request_id,
+                project=project,
+                path=path,
+                task=task,
+                test_runner=test_runner,
+                build_package=build_package,
+            ),
+        )
+
     @mcp.tool(annotations=read)
     def computer_status(brief: bool = False) -> dict:
         """Inspect current-user access and job capacity; brief omits the job list."""

@@ -68,6 +68,8 @@ class Computer:
         self.files = Files(agent)
         self.desktop = None
         self.utilities = None
+        self.local_ai = None
+        self.project_orchestrator = None
 
         def token():
             grant = access.load(agent)
@@ -96,6 +98,25 @@ class Computer:
                 if self.desktop
                 else InputControl(self.agent).status()
             )
+        if mode in ("local_ai", "local_ai_project"):
+            action = args.get("action")
+            if action in ("models", "status"):
+                require_light_capacity(resource)
+            elif action in ("chat", "start", "validate", "propose"):
+                require_capacity(resource, 256)
+            if self.local_ai is None:
+                from .local_ai import LocalAI
+
+                self.local_ai = LocalAI(self.jobs, self.files)
+            if mode == "local_ai":
+                return self.local_ai.dispatch(grant=grant, namespace="chat", **args)
+            if self.project_orchestrator is None:
+                from .local_ai_project import ProjectOrchestrator
+
+                self.project_orchestrator = ProjectOrchestrator(
+                    self.agent, self.local_ai
+                )
+            return self.project_orchestrator.dispatch(grant=grant, **args)
         if mode == "process":
             return self.jobs.process(
                 args.get("action", "read"),

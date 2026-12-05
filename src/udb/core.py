@@ -531,9 +531,22 @@ class Agent(AutonomyMixin):
             ),
         }
 
-    def propose_write(self, project, relative, text, expected_sha256):
-        p = self.path(project, relative, write=True)
-        _, root = self.project(project)
+    def propose_write(
+        self,
+        project,
+        relative,
+        text,
+        expected_sha256,
+        *,
+        expected_root=None,
+        tested_manifest_sha=None,
+    ):
+        row, root, roots = self._project_scope(project)
+        if expected_root is not None and root != expected_root:
+            raise PolicyError("Project root changed since source review")
+        if not row["writable"]:
+            raise PolicyError("Project is read-only")
+        p = self._path_in_scope(root, relative, roots)
         if p == root or p.suffix.lower() not in SOURCE_EXT:
             raise PolicyError("Write only source/text file extensions")
         if not p.parent.is_dir():
@@ -558,6 +571,8 @@ class Agent(AutonomyMixin):
             "root": str(root),
             "diff": diff,
         }
+        if tested_manifest_sha is not None:
+            payload["tested_manifest_sha"] = tested_manifest_sha
         if self.source_autonomy_authorization(project, payload["root"]):
             return self.auto_apply_write(payload)
         response = self.propose("write", payload)
@@ -599,7 +614,7 @@ class Agent(AutonomyMixin):
                 manifest[rel] = digest(data)
         return manifest
 
-    def propose_job(self, project, language, script, timeout=120):
+    def propose_job(self, project, language, script, timeout=120, *, snapshot=None):
         # Cheap validation precedes guest availability and source traversal.
         # Reject non-text and very large Unicode values without allocating
         # their encoded copy; the byte cap remains the final authority.
@@ -621,15 +636,22 @@ class Agent(AutonomyMixin):
                 "Windows Sandbox unavailable. Host execution is disabled; see Enable-Sandbox.ps1"
             )
         # Running tests also executes arbitrary code, so uses identical isolation.
+        root = self.project(project)[1]
+        if snapshot is None:
+            manifest = self.snapshot(project)
+        else:
+            expected_root, manifest = snapshot
+            if root != expected_root:
+                raise PolicyError("Project root changed since validation was prepared")
         return self.propose(
             "job",
             {
                 "project": project,
-                "root": str(self.project(project)[1]),
+                "root": str(root),
                 "language": language,
                 "script": script,
                 "timeout": timeout,
-                "manifest": self.snapshot(project),
+                "manifest": manifest,
             },
         )
 
@@ -730,7 +752,19 @@ class Agent(AutonomyMixin):
 
     def apply_write(self, rid, payload):
         project, rel = payload["project"], payload["path"]
-        p = self.path(project, rel, write=True)
+        row, root, roots = self._project_scope(project)
+        if payload.get("root", str(root)) != str(root):
+            raise PolicyError("Project root changed since proposal")
+        if not row["writable"]:
+            raise PolicyError("Project is read-only")
+        tested_manifest_sha = payload.get("tested_manifest_sha")
+        if (
+            tested_manifest_sha is not None
+            and digest(canonical(self.snapshot(project)).encode())
+            != tested_manifest_sha
+        ):
+            raise PolicyError("Project source changed after Sandbox validation")
+        p = self._path_in_scope(root, rel, roots)
         old = self.read_bytes(project, rel) if p.exists() else None
         if (digest(old) if old is not None else "NEW") != payload["expected"]:
             raise PolicyError(
@@ -752,7 +786,8 @@ class Agent(AutonomyMixin):
                 f.write(new_data)
                 f.flush()
                 os.fsync(f.fileno())
-            self.path(project, rel, write=True)
+            if self.path(project, rel, write=True) != p:
+                raise PolicyError("Project path changed before applying write")
             current = p.read_bytes() if p.exists() else None
             if (digest(current) if current is not None else "NEW") != payload[
                 "expected"

@@ -68,7 +68,7 @@ a claim that dedicated 24/7 monitoring currently exists.
   time before expiry by moving the clock backward within the skew guard.
 - Cloudflare account routing requires `device_id`. The optional local Fleet
   router uses `computer_id` for `fleet_call` and applies its own peer policy.
-  The Cloudflare public catalog has 41 tools. PR #145 removed the old
+  The Cloudflare public catalog has 42 tools. The optional local_ai tool requires the existing local computer grant and explicit owner-tool authorization; it is not a generic HTTP proxy. PR #145 removed the old
   Tunnel/public HTTP listener path.
 
 ### ChatGPT desktop tools

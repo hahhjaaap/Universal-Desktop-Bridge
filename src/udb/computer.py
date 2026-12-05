@@ -68,6 +68,7 @@ class Computer:
         self.files = Files(agent)
         self.desktop = None
         self.utilities = None
+        self.local_ai = None
 
         def token():
             grant = access.load(agent)
@@ -96,6 +97,17 @@ class Computer:
                 if self.desktop
                 else InputControl(self.agent).status()
             )
+        if mode == "local_ai":
+            action = args.get("action")
+            if action in ("models", "status"):
+                require_light_capacity(resource)
+            elif action == "chat":
+                require_capacity(resource, 256)
+            if self.local_ai is None:
+                from .local_ai import LocalAI
+
+                self.local_ai = LocalAI(self.jobs, self.files)
+            return self.local_ai.dispatch(grant=grant, **args)
         if mode == "process":
             return self.jobs.process(
                 args.get("action", "read"),

@@ -1,6 +1,6 @@
 # Universal Desktop Bridge (UDB)
 
-> **Windows release status:** The source candidate is **UDB 0.14.0**. The latest published Windows release at candidate preparation is **v0.13.0**. See the [version and acceptance matrix](docs/current-version.md).
+> **Windows release status:** The source candidate is **UDB 0.15.0**. The latest published Windows release at candidate preparation is **v0.14.0**. See the [version and acceptance matrix](docs/current-version.md).
 
 **Windows-first MCP bridge for ChatGPT and other supported MCP clients.** UDB provides one Python package, one `udb` CLI and a derived public tool catalog (`udb tools` reports the actual count) for guarded local computer work. Its source of truth is `src/udb/`; the root-level `bridge.py` and `udb_*.py` files are compatibility launchers, not separate implementations.
 

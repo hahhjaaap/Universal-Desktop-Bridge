@@ -12,6 +12,7 @@ export function emailSubject(subject) {
 const SCOPABLE = new Map([
   ["local_ai", ["models", "status", "chat", "list", "read", "cancel"]],
   ["local_ai_project", ["start", "status", "validate", "propose", "cancel"]],
+  ["local_audio", ["models", "status", "generate", "list", "read", "cancel", "unload"]],
   ["computer_files", ["stat", "list", "read", "write", "mkdir", "copy", "move"]],
   ["file_operation", ["copy", "move", "read", "list", "cancel"]],
   ["file_upload", ["begin", "write", "status", "commit", "abort"]],

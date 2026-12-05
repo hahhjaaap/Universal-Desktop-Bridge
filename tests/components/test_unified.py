@@ -93,8 +93,8 @@ try:
     p.stdin.flush()
     tools = rpc(2, "tools/list")["tools"]
     names = {tool["name"] for tool in tools}
-    assert len(tools) == 43, f"Expected 43 tools, found {len(tools)}"
-    assert len(names) == 43
+    assert len(tools) == 44, f"Expected 44 tools, found {len(tools)}"
+    assert len(names) == 44
     from udb_tool_catalog import HIDDEN_ALIASES
 
     assert not names.intersection(HIDDEN_ALIASES)

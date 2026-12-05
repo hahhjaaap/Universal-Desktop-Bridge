@@ -69,6 +69,7 @@ class Computer:
         self.desktop = None
         self.utilities = None
         self.local_ai = None
+        self.local_audio = None
         self.project_orchestrator = None
 
         def token():
@@ -98,6 +99,16 @@ class Computer:
                 if self.desktop
                 else InputControl(self.agent).status()
             )
+        if mode == "local_audio":
+            if args.get("action") == "generate":
+                require_capacity(resource, 128)
+            else:
+                require_light_capacity(resource)
+            if self.local_audio is None:
+                from .local_audio import LocalAudio
+
+                self.local_audio = LocalAudio()
+            return self.local_audio.dispatch(grant=grant, **args)
         if mode in ("local_ai", "local_ai_project"):
             action = args.get("action")
             if action in ("models", "status"):

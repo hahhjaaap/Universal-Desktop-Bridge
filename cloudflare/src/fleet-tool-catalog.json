@@ -652,7 +652,6 @@
     "inputSchema": {
       "properties": {
         "action": {
-          "type": "string",
           "enum": [
             "models",
             "status",
@@ -660,38 +659,46 @@
             "list",
             "read",
             "cancel"
-          ]
+          ],
+          "title": "Action",
+          "type": "string"
         },
         "prompt": {
-          "type": "string",
-          "default": ""
+          "default": "",
+          "title": "Prompt",
+          "type": "string"
         },
         "request_id": {
-          "type": "string",
-          "default": ""
+          "default": "",
+          "title": "Request Id",
+          "type": "string"
         },
         "max_tokens": {
-          "type": "integer",
-          "default": 1024
+          "default": 1024,
+          "title": "Max Tokens",
+          "type": "integer"
         },
         "timeout_seconds": {
-          "type": "integer",
-          "default": 600
+          "default": 600,
+          "title": "Timeout Seconds",
+          "type": "integer"
         },
         "job_id": {
-          "type": "string",
-          "default": ""
+          "default": "",
+          "title": "Job Id",
+          "type": "string"
         },
         "offset": {
-          "type": "integer",
-          "default": 0
+          "default": 0,
+          "title": "Offset",
+          "type": "integer"
         }
       },
       "required": [
         "action"
       ],
-      "type": "object",
-      "title": "local_aiArguments"
+      "title": "local_aiArguments",
+      "type": "object"
     },
     "annotations": {
       "readOnlyHint": false,

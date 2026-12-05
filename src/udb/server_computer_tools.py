@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import json
+from typing import Literal
 
 from mcp.types import CallToolResult, ImageContent, TextContent, ToolAnnotations
 from pydantic import StrictBool, StrictInt
-from typing import Literal
 
 
 def register_computer_tools(mcp, computer_call, read):

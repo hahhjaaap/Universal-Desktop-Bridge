@@ -36,8 +36,8 @@ def test_single_version_and_generated_registry(tmp_path):
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
     names = {t["name"] for t in data["tools"]}
-    assert len(names) == data["tool_count"] == 43
-    assert data["backend_count"] == data["core_count"] + data["companion_count"] == 70
+    assert len(names) == data["tool_count"] == 44
+    assert data["backend_count"] == data["core_count"] + data["companion_count"] == 71
     assert {
         "virtual_pointer",
         "work_recovery",
@@ -47,6 +47,7 @@ def test_single_version_and_generated_registry(tmp_path):
         "open_chatgpt",
         "local_ai",
         "local_ai_project",
+        "local_audio",
         "spreadsheet",
     } <= names
 
@@ -268,7 +269,7 @@ def test_real_source_mcp_without_installed_core_or_owner_access(tmp_path):
         p.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n')
         p.stdin.flush()
         listing = rpc("tools/list", {})
-        assert len(listing["tools"]) == 43
+        assert len(listing["tools"]) == 44
         status = rpc("tools/call", dict(name="bridge_status", arguments={}))
         assert not status.get("isError"), status
         assert status["_meta"]["udb"]["version"] == __version__

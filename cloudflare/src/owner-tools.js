@@ -37,6 +37,7 @@ export const OWNER_TOOLS = Object.freeze([
   "open_chatgpt",
   "local_ai",
   "local_ai_project",
+  "local_audio",
 ]);
 export const isOwnerTool = (name) => OWNER_TOOLS.includes(name);
 

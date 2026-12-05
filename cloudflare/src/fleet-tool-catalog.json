@@ -772,6 +772,68 @@
     }
   },
   {
+    "name": "local_audio",
+    "description": "Owner-gated Stable Audio 3 Medium on loopback ComfyUI port 8190. Owner starts runtime independently; unload Qwen4 first. generate: prompt, stable request_id, seconds 1..30, steps 1..16, seed. Poll read with owned job_id. Result paths relative to ComfyUI/output. list shows current-grant receipts. cancel requests deletion of a pending owned job only; running jobs cannot be interrupted safely. unload requests idle runtime model release. No shell, arbitrary URL, graph or path. Do not replay uncertain requests or restart receipts.",
+    "inputSchema": {
+      "properties": {
+        "action": {
+          "enum": [
+            "models",
+            "status",
+            "generate",
+            "list",
+            "read",
+            "cancel",
+            "unload"
+          ],
+          "title": "Action",
+          "type": "string"
+        },
+        "prompt": {
+          "default": "",
+          "title": "Prompt",
+          "type": "string"
+        },
+        "request_id": {
+          "default": "",
+          "title": "Request Id",
+          "type": "string"
+        },
+        "seconds": {
+          "default": 5,
+          "title": "Seconds",
+          "type": "integer"
+        },
+        "steps": {
+          "default": 8,
+          "title": "Steps",
+          "type": "integer"
+        },
+        "seed": {
+          "default": 20261205,
+          "title": "Seed",
+          "type": "integer"
+        },
+        "job_id": {
+          "default": "",
+          "title": "Job Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "title": "local_audioArguments",
+      "type": "object"
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
     "name": "computer_status",
     "description": "Inspect current-user access and job capacity; brief omits the job list.",
     "inputSchema": {

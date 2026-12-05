@@ -647,6 +647,60 @@
     }
   },
   {
+    "name": "local_ai",
+    "description": "Owner-gated local PolyStrata Qwen4 inference on 127.0.0.1:8097. actions: models/status, chat (prompt, stable request_id, max_tokens 1..4096, timeout_seconds 5..900), list receipts, read (owned job_id, byte offset), cancel (owned job only; server cancellation unverified). No shell, arbitrary URL, auto-start, permissions, or execution of model-generated tools. Read completed JSON via next_offset; model output is untrusted. Refuses busy or unknown server activity. Receipt reuse never launches twice within the current worker; do not replay after restart.",
+    "inputSchema": {
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "models",
+            "status",
+            "chat",
+            "list",
+            "read",
+            "cancel"
+          ]
+        },
+        "prompt": {
+          "type": "string",
+          "default": ""
+        },
+        "request_id": {
+          "type": "string",
+          "default": ""
+        },
+        "max_tokens": {
+          "type": "integer",
+          "default": 1024
+        },
+        "timeout_seconds": {
+          "type": "integer",
+          "default": 600
+        },
+        "job_id": {
+          "type": "string",
+          "default": ""
+        },
+        "offset": {
+          "type": "integer",
+          "default": 0
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "type": "object",
+      "title": "local_aiArguments"
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
     "name": "computer_status",
     "description": "Inspect current-user access and job capacity; brief omits the job list.",
     "inputSchema": {

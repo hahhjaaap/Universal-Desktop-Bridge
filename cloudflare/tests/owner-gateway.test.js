@@ -118,9 +118,9 @@ test("legacy JWT resource cannot inherit Access-only owner tool scope", async ()
   assert.equal(forwarded.length, 0);
 });
 
-test("explicit full owner grant compacts the legacy 37-tool catalog without auto-running them", async () => {
+test("explicit full owner grant compacts the legacy 38-tool catalog without auto-running them", async () => {
   const all = [...READ_TOOLS, ...OWNER_TOOLS];
-  assert.equal(all.length, 37);
+  assert.equal(all.length, 38);
   const env = {
     ...base(),
     UDB_DEVICE_GRANTS: JSON.stringify({ [DEVICE]: { [OWNER]: READ_TOOLS } }),

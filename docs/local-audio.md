@@ -33,8 +33,12 @@ existing authorized file tools to access files. No arbitrary paths, shell,
 external URL or caller-supplied graph are accepted.
 
 Receipts are scoped to the current local owner grant and worker lifetime.
-Do not replay an unknown submission after restart. Use list and read to
-inspect receipts. A pending owned job can be removed from the queue, but
+Use list to recover the job ID after a lost reply, then read to check the
+queue or history. Recovery needs a ComfyUI version that honors a client
+prompt ID and keeps the corresponding queue or history entry. An unseen
+job stays uncertain. An explicit graph validation rejection allows retry
+with the same request ID. Do not replay an unknown submission after restart.
+A pending owned job can be removed from the queue, but
 cancellation is not guaranteed because queue removal races execution.
 Running jobs are not interrupted. Use unload when the queue is idle to
 request GPU memory release; check memory independently before loading Qwen.

@@ -91,7 +91,7 @@ def register_computer_tools(mcp, computer_call, read):
         seed: StrictInt = 20261205,
         job_id: str = "",
     ) -> dict:
-        """Owner-gated Stable Audio 3 Medium on loopback ComfyUI port 8190. Owner starts runtime independently; unload Qwen4 first. generate: prompt, stable request_id, seconds 1..30, steps 1..16, seed. Poll read with owned job_id. Result paths relative to ComfyUI/output. list shows current-grant receipts. cancel requests deletion of a pending owned job only; running jobs cannot be interrupted safely. unload requests idle runtime model release. No shell, arbitrary URL, graph or path. Do not replay uncertain requests or restart receipts."""
+        """Owner-gated Stable Audio 3 Medium on loopback ComfyUI port 8190. Owner starts runtime independently; unload Qwen4 first. generate: prompt, stable request_id, seconds 1..30, steps 1..16, seed. Poll read with owned job_id. If submission reply is lost, use list to recover the job_id and read to verify it. Result paths are relative to ComfyUI/output. cancel requests deletion of a pending owned job only. unload requests idle runtime model release. No shell, arbitrary URL, graph or path. Do not replay uncertain submissions after restart."""
         return computer_call(
             "local_audio",
             dict(

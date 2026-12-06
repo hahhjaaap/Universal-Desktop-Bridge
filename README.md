@@ -570,7 +570,7 @@ Compatibility launchers and import aliases are intentionally retained. Generated
 - Source work, document reviews and browser pages can contain untrusted content. Review outputs before acting.
 - This project is a local bridge, **not ChatGPT Work**, a tax-compliance service or an autonomous account administrator.
 
-The source now offers [43 public tool interfaces](docs/tool-families.md) (including [local Qwen4 inference and the project workflow](docs/local-ai.md)), grouped
+The source now offers [44 public tool interfaces](docs/tool-families.md) (including [local Qwen4 inference and the project workflow](docs/local-ai.md) and [local Stable Audio](docs/local-audio.md)), grouped
 by task while retaining the original operations and per-action permissions.
 Use `udb tools` to inspect the installed build.
 

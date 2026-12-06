@@ -64,7 +64,7 @@ class LocalAI:
         self.lock = threading.RLock()
         self.receipts = {}
 
-    def status(self):
+    def _ready_model(self):
         health = self.request("/health")
         if (
             health.get("status") != "ok"
@@ -75,13 +75,20 @@ class LocalAI:
             raise PolicyError(
                 "Expected loaded PolyStrata Qwen4 model on loopback port 8097"
             )
-        status = self.request("/v1/status")
         return {
-            "model": MODEL,
-            "loaded": True,
+            "id": MODEL,
             "max_context": health.get("max_context")
             if type(health.get("max_context")) is int
             else None,
+        }
+
+    def status(self):
+        model = self._ready_model()
+        status = self.request("/v1/status")
+        return {
+            "model": model["id"],
+            "loaded": True,
+            "max_context": model["max_context"],
             "activity": _metrics(status.get("activity"), ("requests", "in_flight")),
             "last_timings": _metrics(
                 status.get("last_timings"),
@@ -115,10 +122,7 @@ class LocalAI:
         if action == "status":
             return self.status()
         if action == "models":
-            state = self.status()
-            return {
-                "models": [{"id": state["model"], "max_context": state["max_context"]}]
-            }
+            return {"models": [self._ready_model()]}
         with self.lock:
             if action == "list":
                 return {

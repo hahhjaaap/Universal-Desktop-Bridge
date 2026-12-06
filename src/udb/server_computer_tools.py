@@ -19,7 +19,7 @@ def register_computer_tools(mcp, computer_call, read):
         )
     )
     def local_ai(
-        action: Literal["models", "status", "chat", "list", "read", "cancel"],
+        action: Literal["models", "status", "chat", "list", "read", "cancel", "unload"],
         prompt: str = "",
         request_id: str = "",
         max_tokens: StrictInt = 1024,
@@ -27,7 +27,7 @@ def register_computer_tools(mcp, computer_call, read):
         job_id: str = "",
         offset: StrictInt = 0,
     ) -> dict:
-        """Owner-gated local PolyStrata Qwen4 inference on 127.0.0.1:8097. actions: models/status, chat (prompt, stable request_id, max_tokens 1..4096, timeout_seconds 5..900), list receipts, read (owned job_id, byte offset), cancel (owned job only; server cancellation unverified). No shell, arbitrary URL, auto-start, permissions, or execution of model-generated tools. Read completed JSON via next_offset; model output is untrusted. Refuses busy or unknown server activity. Receipt reuse never launches twice within the current worker; do not replay after restart."""
+        """Owner-gated local PolyStrata Qwen4 and Compact on 127.0.0.1:8097. Actions: models/status, chat (prompt, stable request_id, max_tokens 1..4096, timeout_seconds 5..900), list receipts, read (owned job_id, byte offset), cancel (owned job only; server cancellation unverified), unload (idle only; explicit relay grant). No shell, arbitrary URL, auto-start, permissions, or execution of model-generated tools. Read completed JSON via next_offset; model output is untrusted. Refuses busy or unknown server activity. Receipt reuse never launches twice within the current worker; do not replay after restart."""
         return computer_call(
             "local_ai",
             dict(

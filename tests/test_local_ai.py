@@ -1,5 +1,6 @@
 """Local inference routing, bounds, grant isolation and no replay (no GPU)."""
 
+import json
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -16,6 +17,7 @@ def ai(tmp_path, monkeypatch):
     (root / "System32").mkdir(parents=True)
     (root / "System32" / "curl.exe").touch()
     monkeypatch.setenv("SystemRoot", str(root))
+    monkeypatch.setenv("UDB_HOME", str(tmp_path))
     jobs = Mock()
 
     def launch(*, before_launch, **kwargs):
@@ -67,6 +69,53 @@ def test_model_listing_uses_only_model_health(ai):
         "models": [{"id": MODEL, "max_context": 65536}]
     }
     ai.request.assert_called_once_with("/health")
+
+
+def test_compact_routes_chat_and_unloads_only_after_idle(ai):
+    model = "qwen4-35b-a3b-compact"
+    loaded = True
+
+    def request(path):
+        nonlocal loaded
+        if path == "/health":
+            return {
+                "model": model,
+                "loaded": loaded,
+                "status": "ok",
+                "service": "strata",
+            }
+        if path == "/unload":
+            loaded = False
+            return {}
+        return {"activity": {"in_flight": 0}}
+
+    ai.request.side_effect = request
+    ai.dispatch("grant", "chat", prompt="test", request_id="compact-001")
+    args = ai.jobs.start.call_args.kwargs["arguments"]
+    assert json.loads(args[args.index("--data-binary") + 1])["model"] == model
+    ai.jobs.process.return_value = {"status": "running"}
+    with pytest.raises(PolicyError, match="still active"):
+        ai.dispatch("grant", "unload")
+    ai.jobs.process.return_value = {"status": "exited"}
+    assert ai.dispatch("grant", "unload")["loaded"] is False
+    assert ai.dispatch("grant", "status")["model"] == model
+    assert ai.dispatch("grant", "unload")["memory_release_verified"] is False
+    assert sum(call.args == ("/unload",) for call in ai.request.call_args_list) == 1
+    assert ai.dispatch("grant", "chat", prompt="test", request_id="compact-001")[
+        "receipt"
+    ]
+    with pytest.raises(PolicyError, match="Load Qwen4"):
+        ai.dispatch("grant", "chat", prompt="test", request_id="compact-002")
+
+
+def test_owner_header_passed_by_filename_without_token_on_command_line(ai, tmp_path):
+    token = "placeholder-testing-token-0001"
+    header = tmp_path / "local-ai.header"
+    header.write_text(f"Authorization: Bearer {token}\n", encoding="ascii")
+    ai.dispatch("grant", "chat", prompt="test", request_id="compact-001")
+    args = ai.jobs.start.call_args.kwargs["arguments"]
+    assert "@" + str(header) in args
+    assert all(token not in argument for argument in args)
 
 
 def test_project_receipt_is_reserved_before_launch_and_can_be_released(ai):

@@ -6,7 +6,9 @@ import difflib
 import json
 import re
 import threading
-from dataclasses import dataclass
+import time
+import uuid
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from .core import PolicyError, canonical, digest
@@ -16,26 +18,51 @@ MAX_SOURCE_BYTES = 8000
 MAX_RESULT_BYTES = 256 * 1024
 ACTIVE_JOBS = ("running", "cleanup_failed")
 NAMESPACE = "project"
+TERMINAL = frozenset(
+    {
+        "cancelled",
+        "applied",
+        "write_failed",
+        "validation_failed",
+        "inference_failed",
+        "inference_interrupted",
+        "invalid_candidate",
+    }
+)
+# Attended computer grants last at most 24 hours. Keep dedupe receipts beyond
+# that window, even after dropping their potentially private source details.
+RECEIPT_SECONDS = 48 * 60 * 60
+DETAIL_SECONDS = 24 * 60 * 60
+SUMMARY_FIELDS = (
+    "project",
+    "path",
+    "signature",
+    "state",
+    "validation_id",
+    "write_id",
+)
 
 
 @dataclass
 class Workflow:
     project: str
-    root: Path
     path: str
-    task: str
-    source: str
-    source_sha: str
-    prompt: str
-    test_runner: str
-    build_package: bool
-    state: str = "preparing"
+    signature: str
+    state: str = "inference_submission_unknown"
+    root: str = ""
+    source: str = ""
+    source_sha: str = ""
+    test_runner: str = "unittest"
+    build_package: bool = False
+    worker: str = ""
     job_id: str = ""
     candidate: str | None = None
     diff: str | None = None
-    manifest: dict | None = None
+    manifest_sha: str = ""
     validation_id: str = ""
     write_id: str = ""
+    revision: int = 0
+    details_expired: bool = False
 
 
 def make_prompt(task, path, source):
@@ -137,8 +164,80 @@ class ProjectOrchestrator:
     def __init__(self, agent, inference):
         self.agent = agent
         self.inference = inference
-        self.workflows = {}
+        self.worker = uuid.uuid4().hex
         self.lock = threading.RLock()
+
+    def _load(self, key):
+        with self.agent.connect() as db:
+            row = db.execute(
+                "SELECT revision, summary, detail FROM project_workflows"
+                " WHERE grant_hash=? AND request_id=?",
+                key,
+            ).fetchone()
+        if row is None:
+            return None
+        return Workflow(
+            **json.loads(row["detail"] or row["summary"]),
+            revision=row["revision"],
+            details_expired=row["detail"] is None,
+        )
+
+    @staticmethod
+    def _record(flow):
+        state = asdict(flow)
+        del state["revision"], state["details_expired"]
+        summary = canonical({field: state[field] for field in SUMMARY_FIELDS})
+        return time.time(), flow.state not in TERMINAL, summary, canonical(state)
+
+    def _reserve(self, key, flow):
+        with self.agent.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            now = time.time()
+            db.execute(
+                "DELETE FROM project_workflows WHERE updated < ?",
+                (now - RECEIPT_SECONDS,),
+            )
+            db.execute(
+                "UPDATE project_workflows SET detail=NULL"
+                " WHERE active=0 AND detail IS NOT NULL AND updated < ?",
+                (now - DETAIL_SECONDS,),
+            )
+            db.execute(
+                "UPDATE project_workflows SET detail=NULL WHERE rowid IN ("
+                " SELECT rowid FROM project_workflows WHERE active=0 AND detail IS NOT NULL"
+                " ORDER BY updated DESC, rowid DESC LIMIT -1 OFFSET ?)",
+                (MAX_WORKFLOWS,),
+            )
+            if db.execute(
+                "SELECT 1 FROM project_workflows WHERE grant_hash=? AND request_id=?",
+                key,
+            ).fetchone():
+                raise PolicyError("Workflow already reserved; check its status")
+            if (
+                db.execute(
+                    "SELECT count(*) FROM project_workflows WHERE active=1 AND grant_hash=?",
+                    key[:1],
+                ).fetchone()[0]
+                >= MAX_WORKFLOWS
+            ):
+                raise PolicyError(
+                    "Too many active project workflows; inspect their status"
+                )
+            db.execute(
+                "INSERT INTO project_workflows VALUES (?,?,0,?,?,?,?)",
+                (*key, *self._record(flow)),
+            )
+
+    def _save(self, key, flow):
+        with self.agent.connect() as db:
+            saved = db.execute(
+                "UPDATE project_workflows SET updated=?, active=?, summary=?, detail=?,"
+                " revision=revision+1 WHERE grant_hash=? AND request_id=? AND revision=?",
+                (*self._record(flow), *key, flow.revision),
+            )
+            if saved.rowcount != 1:
+                raise PolicyError("Workflow changed concurrently; check its status")
+        flow.revision += 1
 
     def dispatch(
         self,
@@ -157,37 +256,49 @@ class ProjectOrchestrator:
             raise PolicyError(
                 "A stable request_id of 8..80 safe characters is required"
             )
-        key = (grant, request_id)
+        key = (digest(grant.encode()), request_id)
         with self.lock:
+            flow = self._load(key)
             if action == "start":
-                return self.start(key, project, path, task, test_runner, build_package)
-            flow = self.workflows.get(key)
+                return self.start(
+                    key, grant, flow, project, path, task, test_runner, build_package
+                )
             if flow is None:
                 raise PolicyError("Unknown workflow for the current owner grant")
+            before = asdict(flow)
             if action == "status":
                 self.refresh(grant, flow)
             elif action == "validate":
-                self.validate(grant, flow)
+                self.validate(key, grant, flow)
             elif action == "propose":
-                self.propose(grant, flow)
+                self.propose(key, grant, flow)
             elif action == "cancel":
                 self.cancel(grant, flow)
             else:
                 raise PolicyError("Unknown project workflow action")
+            if asdict(flow) != before:
+                self._save(key, flow)
+                if (
+                    before["state"] in ("generating", "cancel_failed")
+                    and flow.state not in ("generating", "cancel_failed")
+                    and flow.worker == self.worker
+                ):
+                    self.inference.release_project_receipt(
+                        grant, request_id, flow.job_id
+                    )
             return self.view(request_id, flow)
 
-    def start(self, key, project, path, task, test_runner, build_package):
-        grant, request_id = key
+    def start(self, key, grant, flow, project, path, task, test_runner, build_package):
+        request_id = key[1]
         if test_runner not in ("unittest", "pytest") or type(build_package) is not bool:
             raise PolicyError("Choose unittest or pytest and an optional package build")
-        flow = self.workflows.get(key)
+        if not task.strip() or len(task.encode("utf-8")) > 2000:
+            raise PolicyError("Provide a task up to 2000 UTF-8 bytes")
+        relative = Path(path.replace("\\", "/")).as_posix()
+        signature = digest(
+            canonical([project, relative, task, test_runner, build_package]).encode()
+        )
         if flow is None:
-            if len(self.workflows) >= MAX_WORKFLOWS:
-                raise PolicyError(
-                    "Project workflow receipt limit reached; inspect existing workflows"
-                )
-            if not task.strip() or len(task.encode("utf-8")) > 2000:
-                raise PolicyError("Provide a task up to 2000 UTF-8 bytes")
             _, root = self.agent.project(project)
             target = self.agent.path(project, path, write=True)
             if target.suffix.lower() != ".py" or not target.is_file():
@@ -214,52 +325,41 @@ class ProjectOrchestrator:
             prompt = make_prompt(task, relative, source)
             flow = Workflow(
                 project,
-                root,
                 relative,
-                task,
-                source,
-                digest(data),
-                prompt,
-                test_runner,
-                build_package,
+                signature,
+                root=str(root),
+                source=source,
+                source_sha=digest(data),
+                test_runner=test_runner,
+                build_package=build_package,
+                worker=self.worker,
             )
-        elif (
-            project,
-            Path(path.replace("\\", "/")).as_posix(),
-            task,
-            test_runner,
-            build_package,
-        ) != (
-            flow.project,
-            flow.path,
-            flow.task,
-            flow.test_runner,
-            flow.build_package,
-        ):
-            raise PolicyError("Request ID already belongs to a different task")
-        if flow.state == "preparing":
             self.ensure_source(flow)
-            try:
-                result = self.inference.dispatch(
-                    grant,
-                    "chat",
-                    prompt=flow.prompt,
-                    request_id=request_id,
-                    max_tokens=4096,
-                    namespace=NAMESPACE,
-                )
-            except PolicyError:
-                raise
-            except Exception:
-                self.workflows[key] = flow
-                raise
+            result = self.inference.dispatch(
+                grant,
+                "chat",
+                prompt=prompt,
+                request_id=request_id,
+                max_tokens=4096,
+                namespace=NAMESPACE,
+                before_launch=lambda: self._reserve(key, flow),
+            )
             flow.job_id = result.get("job_id", "")
-            flow.state = "generating" if flow.job_id else "inference_outcome_unknown"
-            self.workflows[key] = flow
+            if flow.job_id:
+                flow.state = "generating"
+                self._save(key, flow)
+        elif signature != flow.signature:
+            raise PolicyError("Request ID already belongs to a different task")
+        elif flow.worker != self.worker and flow.state in (
+            "generating",
+            "cancel_failed",
+        ):
+            flow.state = "inference_interrupted"
+            self._save(key, flow)
         return self.view(request_id, flow)
 
     def ensure_source(self, flow):
-        if self.agent.project(flow.project)[1] != flow.root:
+        if self.agent.project(flow.project)[1] != Path(flow.root):
             raise PolicyError("Registered project root changed")
         if digest(self.agent.read_bytes(flow.project, flow.path)) != flow.source_sha:
             raise PolicyError(
@@ -267,11 +367,17 @@ class ProjectOrchestrator:
             )
 
     def refresh(self, grant, flow):
-        if flow.state == "generating":
+        if flow.state in ("generating", "cancel_failed"):
+            if flow.worker != self.worker:
+                flow.state = "inference_interrupted"
+                return
             result = self.inference.dispatch(
                 grant, "read", job_id=flow.job_id, namespace=NAMESPACE
             )
             if result["status"] in ACTIVE_JOBS:
+                return
+            if result["status"] == "stopped":
+                flow.state = "cancelled"
                 return
             if result["status"] != "exited" or result["exit_code"] != 0:
                 flow.state = "inference_failed"
@@ -307,8 +413,11 @@ class ProjectOrchestrator:
                     )
                 )
                 flow.state = "candidate_ready"
-        if flow.state == "validation_submitted":
-            request = self.agent.request_status(flow.validation_id)
+        if flow.state in ("validation_submission_unknown", "validation_submitted"):
+            request = self.agent.request_status(flow.validation_id, missing_ok=True)
+            if request is None:
+                return
+            flow.state = "validation_submitted"
             if request["status"] == "started":
                 result = self.agent.job_status(request["result"]["job_id"])
                 if result["status"] == "completed":
@@ -322,14 +431,17 @@ class ProjectOrchestrator:
                     flow.state = "validation_failed"
             elif request["status"] not in ("pending", "queued_sandbox", "executing"):
                 flow.state = "validation_failed"
-        if flow.state == "write_submitted":
-            request = self.agent.request_status(flow.write_id)
+        if flow.state in ("write_submission_unknown", "write_submitted"):
+            request = self.agent.request_status(flow.write_id, missing_ok=True)
+            if request is None:
+                return
+            flow.state = "write_submitted"
             if request["status"] == "applied":
                 flow.state = "applied"
             elif request["status"] not in ("pending", "executing"):
                 flow.state = "write_failed"
 
-    def validate(self, grant, flow):
+    def validate(self, key, grant, flow):
         self.refresh(grant, flow)
         if flow.validation_id:
             return
@@ -346,19 +458,27 @@ class ProjectOrchestrator:
         script = validation_script(
             flow.path, flow.candidate, flow.test_runner, flow.build_package
         )
+        flow.manifest_sha = digest(canonical(manifest).encode())
+        flow.validation_id = uuid.uuid4().hex
         flow.state = "validation_submission_unknown"
+        self._save(key, flow)
         try:
-            result = self.agent.propose_job(
-                flow.project, "python", script, snapshot=(flow.root, manifest)
+            self.agent.propose_job(
+                flow.project,
+                "python",
+                script,
+                snapshot=(Path(flow.root), manifest),
+                request_id=flow.validation_id,
             )
         except PolicyError:
-            flow.state = "candidate_ready"
+            if self.agent.request_status(flow.validation_id, missing_ok=True) is None:
+                flow.validation_id = ""
+                flow.state = "candidate_ready"
+                self._save(key, flow)
             raise
-        flow.manifest = manifest
-        flow.validation_id = result["request_id"]
         flow.state = "validation_submitted"
 
-    def propose(self, grant, flow):
+    def propose(self, key, grant, flow):
         self.refresh(grant, flow)
         if flow.write_id:
             return
@@ -367,24 +487,32 @@ class ProjectOrchestrator:
                 "Successful Sandbox tests are required before a source proposal"
             )
         self.ensure_source(flow)
-        if self.agent.snapshot(flow.project) != flow.manifest:
+        if (
+            digest(canonical(self.agent.snapshot(flow.project)).encode())
+            != flow.manifest_sha
+        ):
             raise PolicyError(
                 "Project source changed after tests; start a new workflow"
             )
+        flow.write_id = uuid.uuid4().hex
         flow.state = "write_submission_unknown"
+        self._save(key, flow)
         try:
             result = self.agent.propose_write(
                 flow.project,
                 flow.path,
                 flow.candidate,
                 flow.source_sha,
-                expected_root=flow.root,
-                tested_manifest_sha=digest(canonical(flow.manifest).encode()),
+                expected_root=Path(flow.root),
+                tested_manifest_sha=flow.manifest_sha,
+                request_id=flow.write_id,
             )
         except PolicyError:
-            flow.state = "validated"
+            if self.agent.request_status(flow.write_id, missing_ok=True) is None:
+                flow.write_id = ""
+                flow.state = "validated"
+                self._save(key, flow)
             raise
-        flow.write_id = result["request_id"]
         flow.state = (
             "applied" if result["status"] == "applied_auto" else "write_submitted"
         )
@@ -392,14 +520,20 @@ class ProjectOrchestrator:
     def cancel(self, grant, flow):
         if flow.state == "cancelled":
             return
-        if flow.state != "generating":
+        if flow.state not in ("generating", "cancel_failed"):
             raise PolicyError("Only an active inference can be cancelled here")
+        if flow.worker != self.worker:
+            flow.state = "inference_interrupted"
+            return
         result = self.inference.dispatch(
             grant, "cancel", job_id=flow.job_id, namespace=NAMESPACE
         )
-        flow.state = (
-            "cancel_failed" if result["status"] == "cleanup_failed" else "cancelled"
-        )
+        if result["status"] == "stopped":
+            flow.state = "cancelled"
+        elif result["status"] == "cleanup_failed":
+            flow.state = "cancel_failed"
+        else:
+            self.refresh(grant, flow)
 
     @staticmethod
     def view(request_id, flow):
@@ -411,6 +545,10 @@ class ProjectOrchestrator:
         )
         if flow.diff is not None:
             result["diff"] = flow.diff
+        if flow.details_expired:
+            result["details_expired"] = True
+        if flow.state == "cancelled":
+            result["server_cancel_verified"] = False
         if flow.validation_id:
             result["validation_request_id"] = flow.validation_id
         if flow.write_id:

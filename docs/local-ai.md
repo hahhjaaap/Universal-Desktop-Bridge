@@ -26,7 +26,11 @@ For endpoints using explicit owner-tool grants, grant `local_ai_project` or sele
 3. After reviewing the diff, call `validate`. UDB overlays the proposed content on a source snapshot in Windows Sandbox and runs the existing suite. The default runner is `unittest`. Set `test_runner="pytest"` at `start` to use pytest, or `build_package=true` to require an offline `python -m build --no-isolation` after the tests. Those options use dependencies already available in the selected Sandbox Python runtime. Follow `validation_request_id` with the existing request and job status tools for details.
 4. Once the workflow reports `validated`, call `propose` to request the source write. The existing project write grant or local review applies. UDB checks the tested snapshot and original file hash again before applying the edit and retains the existing backup. Poll `status` until `applied` or `write_failed`.
 
-Validation leaves the host source untouched. Empty or all-skipped suites cannot pass. `cancel` stops active inference through the existing Jobs manager. For a Sandbox or write request already submitted, use the existing local manager and the returned request ID. Workflow receipts live in the current worker. After a restart, inspect previously returned request IDs before resubmitting. An installed Windows/connector smoke test is required to verify the live flow.
+Validation leaves the host source untouched. Empty or all-skipped suites cannot pass. `cancel` stops the owned inference client and reports `cancelled` when the Jobs manager confirms the client stopped. If inference already finished, UDB reads its result. PolyStrata server-side cancellation is still unverified. Use the local manager for submitted Sandbox and write requests.
+
+Project workflow receipts are stored in the private Windows agent database under the current computer grant. After restart, use the same `request_id` with `status` to recover a reviewed diff, validation, or write request. Inference interrupted before its result was captured is reported as `inference_interrupted`; an uncertain submission stays visible for inspection. UDB does not resubmit an uncertain operation. The 32-workflow limit applies to active workflows per grant. When starting work, the bridge compacts older completed records, keeping details for up to 32 recent terminal workflows for at most 24 hours and retaining duplicate-request receipts for 48 hours.
+
+An installed Windows/connector smoke test is required to verify the live flow.
 
 ### OpenCode
 

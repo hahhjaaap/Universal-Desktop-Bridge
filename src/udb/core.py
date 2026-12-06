@@ -201,6 +201,12 @@ class Agent(AutonomyMixin):
             CREATE TABLE IF NOT EXISTS requests(id TEXT PRIMARY KEY, kind TEXT, payload TEXT,
               hash TEXT, created REAL, status TEXT, result TEXT);
             CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY, status TEXT, info TEXT);
+            CREATE TABLE IF NOT EXISTS project_workflows(
+              grant_hash TEXT NOT NULL, request_id TEXT NOT NULL, revision INTEGER NOT NULL,
+              updated REAL NOT NULL, active INTEGER NOT NULL, summary TEXT NOT NULL,
+              detail TEXT, PRIMARY KEY(grant_hash, request_id));
+            CREATE INDEX IF NOT EXISTS idx_project_workflows_retention
+              ON project_workflows(active, updated);
             -- Initialize the per-session desktop action lock once, not during
             -- every mouse/UIA action. Existing installations keep their rows.
             CREATE TABLE IF NOT EXISTS desktop_control(
@@ -483,9 +489,9 @@ class Agent(AutonomyMixin):
             "scan_truncated": scan_truncated,
         }
 
-    def propose(self, kind, payload, *, owner_initiated=False):
+    def propose(self, kind, payload, *, owner_initiated=False, request_id=None):
         data = canonical(payload)
-        rid = uuid.uuid4().hex
+        rid = request_id or uuid.uuid4().hex
         h = digest(data.encode())
         automatic = (
             kind in ("desktop", "job")
@@ -540,6 +546,7 @@ class Agent(AutonomyMixin):
         *,
         expected_root=None,
         tested_manifest_sha=None,
+        request_id=None,
     ):
         row, root, roots = self._project_scope(project)
         if expected_root is not None and root != expected_root:
@@ -574,8 +581,8 @@ class Agent(AutonomyMixin):
         if tested_manifest_sha is not None:
             payload["tested_manifest_sha"] = tested_manifest_sha
         if self.source_autonomy_authorization(project, payload["root"]):
-            return self.auto_apply_write(payload)
-        response = self.propose("write", payload)
+            return self.auto_apply_write(payload, request_id=request_id)
+        response = self.propose("write", payload, request_id=request_id)
         response["diff"] = diff
         return response
 
@@ -614,7 +621,9 @@ class Agent(AutonomyMixin):
                 manifest[rel] = digest(data)
         return manifest
 
-    def propose_job(self, project, language, script, timeout=120, *, snapshot=None):
+    def propose_job(
+        self, project, language, script, timeout=120, *, snapshot=None, request_id=None
+    ):
         # Cheap validation precedes guest availability and source traversal.
         # Reject non-text and very large Unicode values without allocating
         # their encoded copy; the byte cap remains the final authority.
@@ -653,6 +662,7 @@ class Agent(AutonomyMixin):
                 "timeout": timeout,
                 "manifest": manifest,
             },
+            request_id=request_id,
         )
 
     def propose_desktop(
@@ -685,13 +695,15 @@ class Agent(AutonomyMixin):
                 )
             ]
 
-    def request_status(self, rid):
+    def request_status(self, rid, *, missing_ok=False):
         with self.connect() as c:
             row = c.execute(
                 "SELECT id,kind,hash,created,status,result FROM requests WHERE id=?",
                 (rid,),
             ).fetchone()
         if not row:
+            if missing_ok:
+                return None
             raise PolicyError("Unknown request ID")
         r = dict(row)
         # A newly proposed request stores a literal empty JSON object.

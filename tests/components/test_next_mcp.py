@@ -58,7 +58,7 @@ def main():
                 return client.rpc("tools/call", dict(name=name, arguments=a))
 
             tools = client.rpc("tools/list", {})["tools"]
-            assert len(tools) == 43
+            assert len(tools) == 44
             native = call(
                 "terminal_start",
                 program=sys.executable,

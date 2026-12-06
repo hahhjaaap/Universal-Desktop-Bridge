@@ -68,7 +68,7 @@ a claim that dedicated 24/7 monitoring currently exists.
   time before expiry by moving the clock backward within the skew guard.
 - Cloudflare account routing requires `device_id`. The optional local Fleet
   router uses `computer_id` for `fleet_call` and applies its own peer policy.
-  The Cloudflare public catalog has 43 tools. Local Qwen inference and its project workflow require the existing local computer grant. Cloudflare endpoints with explicit owner-tool grants authorize the two tools independently. The project workflow uses the existing Windows Sandbox test boundary and source-write approval path. PR #145 removed the old
+  The Cloudflare public catalog has 44 tools. Local Qwen inference, the Python project workflow, and Stable Audio require the existing local computer grant. Cloudflare endpoints with explicit owner-tool grants authorize the tools independently. The project workflow uses the existing Windows Sandbox test boundary and source-write approval path. PR #145 removed the old
   Tunnel/public HTTP listener path.
 
 ### ChatGPT desktop tools

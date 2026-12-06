@@ -141,9 +141,27 @@ test("project workflow requires its own owner-tool and action grant", async () =
   assert.equal(forwarded[0].params.name, "local_ai_project");
 });
 
+test("local audio requires its own owner and action grant", async () => {
+  const { stub, forwarded } = makeStub();
+  const env = grants => ({ ...base(), ...opts(), UDB_OWNER_TOOL_GRANTS: JSON.stringify({
+    [DEVICE]: { [OWNER]: grants },
+  }) });
+  for (const grants of [["local_ai"], ["local_audio:status"]]) {
+    const denied = await handleMcp(makeRequest(62, "tools/call", "local_audio", {
+      action: "generate", request_id: "audio-test-001", prompt: "shield",
+    }), env(grants), DEVICE, stub, fetch, access());
+    assert.equal(denied.status, 403);
+  }
+  assert.equal(forwarded.length, 0);
+  const allowed = await handleMcp(makeRequest(63, "tools/call", "local_audio", {
+    action: "status",
+  }), env(["local_audio:status"]), DEVICE, stub, fetch, access());
+  assert.equal(allowed.status, 200);
+  assert.equal(forwarded[0].params.name, "local_audio");
+});
 test("explicit full owner grant compacts the owner catalog without auto-running tools", async () => {
   const all = [...READ_TOOLS, ...OWNER_TOOLS];
-  assert.equal(all.length, 39);
+  assert.equal(all.length, 40);
   const env = {
     ...base(),
     UDB_DEVICE_GRANTS: JSON.stringify({ [DEVICE]: { [OWNER]: READ_TOOLS } }),

@@ -72,6 +72,39 @@ def register_computer_tools(mcp, computer_call, read):
             ),
         )
 
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            readOnlyHint=False,
+            destructiveHint=False,
+            idempotentHint=False,
+            openWorldHint=False,
+        )
+    )
+    def local_audio(
+        action: Literal[
+            "models", "status", "generate", "list", "read", "cancel", "unload"
+        ],
+        prompt: str = "",
+        request_id: str = "",
+        seconds: StrictInt = 5,
+        steps: StrictInt = 8,
+        seed: StrictInt = 20261205,
+        job_id: str = "",
+    ) -> dict:
+        """Owner-gated Stable Audio 3 Medium on loopback ComfyUI port 8190. Owner starts runtime independently; unload Qwen4 first. generate: prompt, stable request_id, seconds 1..30, steps 1..16, seed. Poll read with owned job_id. If submission reply is lost, use list to recover the job_id and read to verify it. Result paths are relative to ComfyUI/output. cancel requests deletion of a pending owned job only. unload requests idle runtime model release. No shell, arbitrary URL, graph or path. Do not replay uncertain submissions after restart."""
+        return computer_call(
+            "local_audio",
+            dict(
+                action=action,
+                prompt=prompt,
+                request_id=request_id,
+                seconds=seconds,
+                steps=steps,
+                seed=seed,
+                job_id=job_id,
+            ),
+        )
+
     @mcp.tool(annotations=read)
     def computer_status(brief: bool = False) -> dict:
         """Inspect current-user access and job capacity; brief omits the job list."""

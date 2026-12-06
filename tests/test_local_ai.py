@@ -62,6 +62,13 @@ def test_chat_uses_fixed_loopback_and_owned_job(ai):
         ai.dispatch("grant", "chat", prompt="different", request_id="test-0001")
 
 
+def test_model_listing_uses_only_model_health(ai):
+    assert ai.dispatch("grant", "models") == {
+        "models": [{"id": MODEL, "max_context": 65536}]
+    }
+    ai.request.assert_called_once_with("/health")
+
+
 def test_no_other_grant_or_foreign_job(ai):
     ai.dispatch("one", "chat", prompt="hello", request_id="test-0002")
     assert ai.dispatch("two", "list") == {"jobs": []}

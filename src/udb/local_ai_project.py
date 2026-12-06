@@ -32,6 +32,7 @@ class Workflow:
     state: str = "preparing"
     job_id: str = ""
     candidate: str | None = None
+    diff: str | None = None
     manifest: dict | None = None
     validation_id: str = ""
     write_id: str = ""
@@ -297,6 +298,14 @@ class ProjectOrchestrator:
             except PolicyError:
                 flow.state = "invalid_candidate"
             else:
+                flow.diff = "".join(
+                    difflib.unified_diff(
+                        flow.source.splitlines(keepends=True),
+                        flow.candidate.splitlines(keepends=True),
+                        fromfile=f"a/{flow.path}",
+                        tofile=f"b/{flow.path}",
+                    )
+                )
                 flow.state = "candidate_ready"
         if flow.state == "validation_submitted":
             request = self.agent.request_status(flow.validation_id)
@@ -400,15 +409,8 @@ class ProjectOrchestrator:
             path=flow.path,
             state=flow.state,
         )
-        if flow.candidate is not None:
-            result["diff"] = "".join(
-                difflib.unified_diff(
-                    flow.source.splitlines(keepends=True),
-                    flow.candidate.splitlines(keepends=True),
-                    fromfile=f"a/{flow.path}",
-                    tofile=f"b/{flow.path}",
-                )
-            )
+        if flow.diff is not None:
+            result["diff"] = flow.diff
         if flow.validation_id:
             result["validation_request_id"] = flow.validation_id
         if flow.write_id:

@@ -12,6 +12,7 @@ import json
 import re
 import threading
 import uuid
+from functools import partial
 
 from .core import PolicyError
 from .local_ai import get_json
@@ -121,9 +122,9 @@ def _ids(queue, key):
 
 
 class LocalAudio:
-    def __init__(self, call=request, qwen=get_json):
+    def __init__(self, call=request, qwen=None):
         self.call = call
-        self.qwen = qwen
+        self.qwen = qwen if qwen is not None else partial(get_json, use_router=False)
         self.lock = threading.RLock()
         self.receipts = {}
 

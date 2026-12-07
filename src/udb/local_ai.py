@@ -64,6 +64,14 @@ class LocalAI:
         self.lock = threading.RLock()
         self.receipts = {}
 
+    def release_project_receipt(self, grant, request_id, job_id):
+        """The orchestrator calls this after storing the result in its journal."""
+        key = (grant, "project", request_id)
+        with self.lock:
+            row = self.receipts.get(key)
+            if row is not None and row["result"].get("job_id") == job_id:
+                del self.receipts[key]
+
     def _ready_model(self):
         health = self.request("/health")
         if (
@@ -116,6 +124,7 @@ class LocalAI:
         offset=0,
         *,
         namespace="chat",
+        before_launch=None,
     ):
         if action not in ACTIONS:
             raise PolicyError("Unknown local AI action")
@@ -242,6 +251,8 @@ class LocalAI:
             }
 
             def remember_launch():
+                if before_launch is not None:
+                    before_launch()
                 self.receipts[key] = row
 
             row["result"] = self.jobs.start(

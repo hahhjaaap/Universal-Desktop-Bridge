@@ -95,7 +95,7 @@ class AutonomyMixin:
             },
         )
 
-    def auto_apply_write(self, payload):
+    def auto_apply_write(self, payload, *, request_id=None):
         project, root, relative = payload["project"], payload["root"], payload["path"]
         parts = [x.lower() for x in relative.replace("\\", "/").split("/")]
         if any(x in self.AUTO_PROTECTED_NAMES for x in parts) or any(
@@ -109,7 +109,7 @@ class AutonomyMixin:
                 raise PolicyError(
                     "Owner auto-write grant revoked or project root changed"
                 )
-            rid = uuid.uuid4().hex
+            rid = request_id or uuid.uuid4().hex
             h = digest(canonical(payload).encode())
             with self.connect() as c:
                 c.execute(

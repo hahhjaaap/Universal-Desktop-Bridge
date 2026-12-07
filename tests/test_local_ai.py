@@ -69,6 +69,20 @@ def test_model_listing_uses_only_model_health(ai):
     ai.request.assert_called_once_with("/health")
 
 
+def test_project_receipt_is_reserved_before_launch_and_can_be_released(ai):
+    reserve = Mock(side_effect=PolicyError("already reserved"))
+    args = dict(prompt="A change", request_id="project-01", namespace="project")
+    with pytest.raises(PolicyError, match="already reserved"):
+        ai.dispatch("grant", "chat", before_launch=reserve, **args)
+    assert ai.dispatch("grant", "list", namespace="project") == {"jobs": []}
+    reserve.side_effect = None
+    created = ai.dispatch("grant", "chat", before_launch=reserve, **args)
+    ai.release_project_receipt("other-grant", "project-01", created["job_id"])
+    assert ai.dispatch("grant", "list", namespace="project")["jobs"]
+    ai.release_project_receipt("grant", "project-01", created["job_id"])
+    assert ai.dispatch("grant", "list", namespace="project") == {"jobs": []}
+
+
 def test_no_other_grant_or_foreign_job(ai):
     ai.dispatch("one", "chat", prompt="hello", request_id="test-0002")
     assert ai.dispatch("two", "list") == {"jobs": []}

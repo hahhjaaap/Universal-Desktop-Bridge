@@ -492,7 +492,7 @@ python -c "from udb.manager import self_test; self_test('ui-previews')"
 
 The GUI self-test captures six existing pages under light/dark palettes and
 does not approve any file mutations. For headless Linux install
-`PySide6-Essentials==6.12.0` (the Windows source pin in `pyproject.toml`)
+`PySide6-Essentials==6.12.1` (the Windows source pin in `pyproject.toml`)
 and set `QT_QPA_PLATFORM=offscreen`.
 For native Windows pointer preview use
 `python tools/check_windows_workflows.py --pointer-preview PATH.png`.

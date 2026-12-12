@@ -1,5 +1,6 @@
 """Local inference routing, bounds, grant isolation and no replay (no GPU)."""
 
+import json
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -7,7 +8,9 @@ from unittest.mock import Mock
 import pytest
 
 from udb.core import PolicyError
-from udb.local_ai import MODEL, LocalAI
+from udb.local_ai import LocalAI
+
+MODEL = "qwen4-35b-a3b-poly"
 
 
 @pytest.fixture
@@ -16,6 +19,7 @@ def ai(tmp_path, monkeypatch):
     (root / "System32").mkdir(parents=True)
     (root / "System32" / "curl.exe").touch()
     monkeypatch.setenv("SystemRoot", str(root))
+    monkeypatch.setenv("UDB_HOME", str(tmp_path))
     jobs = Mock()
 
     def launch(*, before_launch, **kwargs):
@@ -67,6 +71,104 @@ def test_model_listing_uses_only_model_health(ai):
         "models": [{"id": MODEL, "max_context": 65536}]
     }
     ai.request.assert_called_once_with("/health")
+
+
+def test_compact_routes_chat_and_unloads_only_after_idle(ai):
+    model = "qwen4-35b-a3b-compact"
+    loaded = True
+
+    def request(path, **options):
+        nonlocal loaded
+        if path == "/health":
+            return {
+                "model": model,
+                "loaded": loaded,
+                "status": "ok",
+                "service": "strata",
+            }
+        if path == "/unload":
+            assert options == {"model": model}
+            loaded = False
+            return {}
+        return {"activity": {"in_flight": 0}}
+
+    ai.request.side_effect = request
+    ai.dispatch("grant", "chat", prompt="test", request_id="compact-001")
+    args = ai.jobs.start.call_args.kwargs["arguments"]
+    assert json.loads(args[args.index("--data-binary") + 1])["model"] == model
+    ai.jobs.process.return_value = {"status": "running"}
+    with pytest.raises(PolicyError, match="still active"):
+        ai.dispatch("grant", "unload")
+    ai.jobs.process.return_value = {"status": "exited"}
+    assert ai.dispatch("grant", "unload")["loaded"] is False
+    assert ai.dispatch("grant", "status")["model"] == model
+    assert ai.dispatch("grant", "unload")["memory_release_verified"] is False
+    assert sum(call.args == ("/unload",) for call in ai.request.call_args_list) == 1
+    assert ai.dispatch("grant", "chat", prompt="test", request_id="compact-001")[
+        "receipt"
+    ]
+    with pytest.raises(PolicyError, match="Load a model"):
+        ai.dispatch("grant", "chat", prompt="test", request_id="compact-002")
+
+
+def test_model_switch_uses_new_id_and_preserves_existing_receipt(ai):
+    model = "experimental/first:quant"
+
+    def request(path):
+        if path == "/health":
+            return {"status": "ok", "service": "strata", "model": model, "loaded": True}
+        return {"model": model, "activity": {"in_flight": 0}}
+
+    ai.request.side_effect = request
+    assert (
+        ai.dispatch("grant", "chat", prompt="test", request_id="switch-001")["model"]
+        == model
+    )
+    model = "experimental-second"
+    assert (
+        ai.dispatch("grant", "chat", prompt="test", request_id="switch-001")["model"]
+        == "experimental/first:quant"
+    )
+    assert (
+        ai.dispatch("grant", "chat", prompt="test", request_id="switch-002")["model"]
+        == model
+    )
+    args = ai.jobs.start.call_args.kwargs["arguments"]
+    assert json.loads(args[args.index("--data-binary") + 1])["model"] == model
+    assert ai.jobs.start.call_count == 2
+
+
+def test_model_change_during_status_does_not_launch(ai):
+    ai.request.side_effect = [
+        {"status": "ok", "service": "strata", "model": "first", "loaded": True},
+        {"model": "second", "activity": {"in_flight": 0}},
+    ]
+    with pytest.raises(PolicyError, match="changed models"):
+        ai.dispatch("grant", "chat", prompt="test", request_id="switch-003")
+    ai.jobs.start.assert_not_called()
+
+
+@pytest.mark.parametrize("model", [None, "", "with\nnewline", "x" * 193])
+def test_invalid_model_discovery_is_refused(ai, model):
+    ai.request.side_effect = None
+    ai.request.return_value = {
+        "status": "ok",
+        "service": "strata",
+        "model": model,
+        "loaded": True,
+    }
+    with pytest.raises(PolicyError, match="PolyStrata model health"):
+        ai.dispatch("grant", "models")
+
+
+def test_owner_header_passed_by_filename_without_token_on_command_line(ai, tmp_path):
+    token = "placeholder-testing-token-0001"
+    header = tmp_path / "local-ai.header"
+    header.write_text(f"Authorization: Bearer {token}\n", encoding="ascii")
+    ai.dispatch("grant", "chat", prompt="test", request_id="compact-001")
+    args = ai.jobs.start.call_args.kwargs["arguments"]
+    assert "@" + str(header) in args
+    assert all(token not in argument for argument in args)
 
 
 def test_project_receipt_is_reserved_before_launch_and_can_be_released(ai):

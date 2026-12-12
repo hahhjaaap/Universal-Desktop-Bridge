@@ -159,6 +159,20 @@ test("local audio requires its own owner and action grant", async () => {
   assert.equal(allowed.status, 200);
   assert.equal(forwarded[0].params.name, "local_audio");
 });
+test("Qwen unload requires a separate action grant", async () => {
+  const { stub, forwarded } = makeStub();
+  const env = grants => ({ ...base(), ...opts(), UDB_OWNER_TOOL_GRANTS: JSON.stringify({
+    [DEVICE]: { [OWNER]: grants },
+  }) });
+  const call = (action, grants) => handleMcp(makeRequest(65, "tools/call", "local_ai", {
+    action,
+  }), env(grants), DEVICE, stub, fetch, access());
+  assert.equal((await call("unload", ["local_ai"])).status, 403);
+  assert.equal((await call("unload", ["local_ai:status"])).status, 403);
+  assert.equal(forwarded.length, 0);
+  assert.equal((await call("status", ["local_ai"])).status, 200);
+  assert.equal((await call("unload", ["local_ai", "local_ai:unload"])).status, 200);
+});
 test("explicit full owner grant compacts the owner catalog without auto-running tools", async () => {
   const all = [...READ_TOOLS, ...OWNER_TOOLS];
   assert.equal(all.length, 40);

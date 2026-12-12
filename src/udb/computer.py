@@ -111,7 +111,7 @@ class Computer:
             return self.local_audio.dispatch(grant=grant, **args)
         if mode in ("local_ai", "local_ai_project"):
             action = args.get("action")
-            if action in ("models", "status"):
+            if action in ("models", "status", "unload"):
                 require_light_capacity(resource)
             elif action in ("chat", "start", "validate", "propose"):
                 require_capacity(resource, 256)

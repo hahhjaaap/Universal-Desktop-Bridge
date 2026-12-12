@@ -10,7 +10,7 @@ export function emailSubject(subject) {
 }
 
 const SCOPABLE = new Map([
-  ["local_ai", ["models", "status", "chat", "list", "read", "cancel"]],
+  ["local_ai", ["models", "status", "chat", "list", "read", "cancel", "unload"]],
   ["local_ai_project", ["start", "status", "validate", "propose", "cancel"]],
   ["local_audio", ["models", "status", "generate", "list", "read", "cancel", "unload"]],
   ["computer_files", ["stat", "list", "read", "write", "mkdir", "copy", "move"]],
@@ -55,7 +55,13 @@ export function toolGrantScope(entries) {
       actions.get(name).add(action);
     }
   }
-  for (const name of unrestricted) actions.delete(name);
+  for (const name of unrestricted) {
+    if (name === "local_ai" && !actions.get(name)?.has("unload")) {
+      actions.set(name, new Set(SCOPABLE.get(name).filter(action => action !== "unload")));
+    } else {
+      actions.delete(name);
+    }
+  }
   return { names: [...new Set(entries.map(entry => entry.split(":")[0]))], actions };
 }
 

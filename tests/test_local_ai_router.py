@@ -36,7 +36,9 @@ class FakeBackend(BaseHTTPRequestHandler):
 
     def reply(self, data):
         self.send_response(200)
-        self.send_header("Content-Type", "application/json")
+        self.send_header(
+            "Content-Type", getattr(self.server, "content_type", "application/json")
+        )
         self.end_headers()
         self.wfile.write(json.dumps(data).encode())
 
@@ -105,3 +107,34 @@ def test_pairing_changes_are_refused_during_a_request(tmp_path):
             assert call(port, owner, "/_owner/use", {"name": "a"})[0] == 409
         finally:
             router.finish()
+
+
+@pytest.mark.parametrize(
+    ("upstream_type", "expected"),
+    [
+        ("Text/Event-Stream; charset=utf-8", "text/event-stream"),
+        ("application/json; charset=utf-8", "application/json"),
+        ("text/plain", "application/json"),
+    ],
+)
+def test_router_emits_only_supported_upstream_media_types(
+    tmp_path, upstream_type, expected
+):
+    backend = ThreadingHTTPServer(("127.0.0.1", 0), FakeBackend)
+    backend.model = "fixture"
+    backend.content_type = upstream_type
+    router = Router(tmp_path)
+    with running(backend) as upstream_port, running(server(router, 0)) as port:
+        pair = {"name": "a", "port": upstream_port, "kind": "openai"}
+        assert call(port, router.owner_key, "/_owner/pair", pair)[0] == 200
+        conn, response = upstream(
+            {"port": port, "key": router.client_key},
+            "/v1/chat/completions",
+            body=b"{}",
+        )
+        try:
+            assert response.status == 200
+            assert response.getheader("Content-Type") == expected
+            assert json.load(response)["received"] == backend.model
+        finally:
+            conn.close()

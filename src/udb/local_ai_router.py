@@ -357,9 +357,14 @@ class Handler(BaseHTTPRequestHandler):
                     502, "Paired backend attempted to redirect the request"
                 )
             self.send_response(response.status)
-            self.send_header(
-                "Content-Type", response.getheader("Content-Type", "application/json")
+            # Use fixed media types rather than relaying upstream header text.
+            media_type = (
+                response.getheader("Content-Type", "").partition(";")[0].strip().lower()
             )
+            if media_type == "text/event-stream":
+                self.send_header("Content-Type", "text/event-stream")
+            else:
+                self.send_header("Content-Type", "application/json")
             self.send_header("Connection", "close")
             self.end_headers()
             while chunk := response.read1(16384):

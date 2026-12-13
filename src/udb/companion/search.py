@@ -17,7 +17,7 @@ from pathlib import Path
 
 from udb.companion.processes import ManagedProcess
 from udb.launcher import worker_command
-from udb.pipe_io import write_all
+from udb.pipe_io import line_reader, write_all
 
 
 class SearchMixin:
@@ -69,7 +69,8 @@ class SearchMixin:
                 write_all(proc.stdin, (json.dumps(config) + "\n").encode())
                 proc.stdin.close()
                 result = {}
-                for line in iter(lambda: proc.stdout.readline(65537), b""):
+                reader = line_reader(proc.stdout)
+                for line in iter(lambda: reader.readline(65537), b""):
                     task.check()
                     if len(line) > 65536:
                         raise ValueError("Search output frame exceeded limit")

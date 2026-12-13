@@ -9,7 +9,8 @@ import subprocess
 import threading
 from typing import Any
 
-from .pipe_io import write_all
+from ._accelerate import json_line
+from .pipe_io import line_reader, write_all
 
 MAX_LINE = 16 * 1024 * 1024
 
@@ -21,9 +22,7 @@ CHILD_SHUTDOWN_WAIT = 3.0
 
 
 def compact_json(obj: Any) -> bytes:
-    return (json.dumps(obj, ensure_ascii=False, separators=(",", ":")) + "\n").encode(
-        "utf-8"
-    )
+    return json_line(obj)
 
 
 def rpc_error(rpc_id: Any, message: str, code: int = -32000) -> dict[str, Any]:
@@ -85,8 +84,9 @@ class StdioChild:
     def _read_loop(self) -> None:
         try:
             assert self.process and self.process.stdout
+            reader = line_reader(self.process.stdout)
             while True:
-                line = self.process.stdout.readline(MAX_LINE + 1)
+                line = reader.readline(MAX_LINE + 1)
                 if not line:
                     break
                 if len(line) > MAX_LINE or not line.endswith(b"\n"):
@@ -132,7 +132,8 @@ class StdioChild:
         try:
             assert self.process and self.process.stderr
             # Drain stderr to avoid blocking; never reveal arbitrary backend output.
-            for _ in iter(lambda: self.process.stderr.readline(4096), b""):
+            reader = line_reader(self.process.stderr)
+            for _ in iter(lambda: reader.readline(4096), b""):
                 pass
         except OSError:
             pass

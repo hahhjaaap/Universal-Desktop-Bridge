@@ -1,4 +1,14 @@
-"""Complete writes to unbuffered worker pipes without interleaving frames."""
+"""Bounded worker IPC. Buffer reads only, keeping writes and shutdown independent."""
+
+import io
+
+
+def line_reader(stream):
+    # FileIO.readline() otherwise makes a system call per byte. Keep a single
+    # reader per pipe so prefetched bytes stay available for the next frame.
+    if isinstance(stream, io.FileIO):
+        return io.BufferedReader(stream, buffer_size=64 * 1024)
+    return stream
 
 
 def write_all(stream, data):

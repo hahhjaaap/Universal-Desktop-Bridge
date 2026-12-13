@@ -10,6 +10,7 @@ import pytest
 from udb import owner_command, protocol
 from udb.computer_files import Files
 from udb.core import Agent, PolicyError
+from udb.pipe_io import line_reader
 from udb.proxy import normalized_output
 from udb.transport import StdioChild, compact_json
 
@@ -286,3 +287,16 @@ def test_terminal_checkpoint_skips_unchanged_snapshots():
     runtime.checkpoint()
     assert len(writes) == 3
     assert writes[-1][1]["state"] == "finished"
+
+
+def test_read_ahead_keeps_split_and_multiple_frames_bounded(tmp_path):
+    fixture = tmp_path / "pipe"
+    fixture.write_bytes(b"a\nb\n" + b"x" * 80000 + b"\ntruncated")
+    with fixture.open("rb", buffering=0) as raw:
+        reader = line_reader(raw)
+        assert reader.readline(3) == b"a\n"
+        assert reader.readline(3) == b"b\n"
+        assert reader.readline(65537) == b"x" * 65537
+        assert reader.readline(65537) == b"x" * 14463 + b"\n"
+        assert reader.readline(65537) == b"truncated"
+        assert reader.readline(65537) == b""

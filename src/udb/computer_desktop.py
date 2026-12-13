@@ -6,9 +6,7 @@ Window IDs are observations with a short lifetime, not arbitrary HWND inputs.
 
 from __future__ import annotations
 
-import base64
 import ctypes
-import hashlib
 import json
 import os
 import re
@@ -19,8 +17,10 @@ from ctypes import wintypes as w
 from pathlib import Path
 from typing import NamedTuple
 
+from . import _accelerate
 from . import hyperspeed_perf as perf
-from .computer_capture import encode_bgrx_png
+from .computer_capture import _encode_bgrx_png
+from .computer_capture import encode_bgrx_png as encode_bgrx_png
 from .core import PolicyError
 from .desktop_guest import BitmapHeader, InputEvent, KeyInput, MouseInput
 from .windows_actions import DESKTOP_ACTIONS, UIA_ACTIONS
@@ -642,9 +642,9 @@ class Desktop:
 
     def send(self, hwnd, events):
         self._check_physical_target(hwnd)
-        inserted = self.u.SendInput(
-            len(events), (InputEvent * len(events))(*events), ctypes.sizeof(InputEvent)
-        )
+        array = InputEvent * len(events)
+        values = events if isinstance(events, array) else array(*events)
+        inserted = self.u.SendInput(len(events), values, ctypes.sizeof(InputEvent))
         if inserted != len(events):
             message = (
                 "Windows blocked or partially accepted input; inspect before retrying. "
@@ -662,6 +662,33 @@ class Desktop:
         event.type = 1
         event.data.ki = KeyInput(vk, scan, flags, 0, 0)
         return event
+
+    def _unicode_events(self, data):
+        native = _accelerate.native
+        if native is not None and native.INPUT_SIZE == ctypes.sizeof(InputEvent):
+            return (InputEvent * len(data)).from_buffer_copy(
+                native.unicode_events(data)
+            )
+        events = []
+        for i in range(0, len(data), 2):
+            unit = int.from_bytes(data[i : i + 2], "little")
+            events.extend([self.key(scan=unit, flags=4), self.key(scan=unit, flags=6)])
+        return events
+
+    @staticmethod
+    def _mouse_events(flags):
+        native = _accelerate.native
+        if native is not None and native.INPUT_SIZE == ctypes.sizeof(InputEvent):
+            return (InputEvent * len(flags)).from_buffer_copy(
+                native.mouse_events(flags)
+            )
+        events = []
+        for flag, data in flags:
+            event = InputEvent()
+            event.type = 0
+            event.data.mi = MouseInput(0, 0, data, flag, 0, 0)
+            events.append(event)
+        return events
 
     def uia(
         self,
@@ -987,13 +1014,7 @@ class Desktop:
                 raise PolicyError("Type at most 5000 characters per call")
             data = text.encode("utf-16-le")
             for at in range(0, len(data), 64):
-                events = []
-                for i in range(at, min(at + 64, len(data)), 2):
-                    unit = int.from_bytes(data[i : i + 2], "little")
-                    events.extend(
-                        [self.key(scan=unit, flags=4), self.key(scan=unit, flags=6)]
-                    )
-                self.send(hwnd, events)
+                self.send(hwnd, self._unicode_events(data[at : at + 64]))
             return dict(injected_characters=len(text), verified_application_text=False)
         if action == "key":
             names = {
@@ -1078,12 +1099,7 @@ class Desktop:
                 flags = [(down, 0), (up, 0)] * clicks
             else:
                 flags = [(0x1000 if horizontal else 0x800, delta & 0xFFFFFFFF)]
-            events = []
-            for flag, data in flags:
-                e = InputEvent()
-                e.type = 0
-                e.data.mi = MouseInput(0, 0, data, flag, 0, 0)
-                events.append(e)
+            events = self._mouse_events(flags)
             try:
                 check_point()
                 self.send(hwnd, events)
@@ -1704,10 +1720,9 @@ class Desktop:
         if self.visible_window_box(hwnd) != box or before != identity():
             raise PolicyError("Window changed during capture; screenshot discarded")
         if window_id:
-            digest = hashlib.sha256()
-            digest.update(json.dumps([box, before], ensure_ascii=True).encode("ascii"))
-            digest.update(result["png_base64"].encode("ascii"))
-            result["frame_id"] = f"{window_id}.{digest.hexdigest()}"
+            prefix = json.dumps([box, before], ensure_ascii=True).encode("ascii")
+            digest = _accelerate.frame_digest(prefix, result["png_base64"])
+            result["frame_id"] = f"{window_id}.{digest}"
         return dict(
             result,
             source="visible_window_region",
@@ -1802,11 +1817,11 @@ class Desktop:
         if not 1 <= capture_width <= 16384 or not 1 <= capture_height <= 16384:
             raise PolicyError("Target window bounds exceed the capture limit")
         png, width, height = self._capture_png(box, 1920, 1440)
-        if len(png) > _MAX_SCREENSHOT_PNG:
+        if png is None or len(png) > _MAX_SCREENSHOT_PNG:
             # Even incompressible 512 × 384 RGB fits the relay budget.
             png, width, height = self._capture_png(box, 512, 384)
         return dict(
-            png_base64=base64.b64encode(png).decode(),
+            png_base64=_accelerate.base64_text(png),
             bounds=[left, top, right, bottom],
             image_width=width,
             image_height=height,
@@ -1902,7 +1917,8 @@ class Desktop:
                 raise PolicyError("Windows refused bitmap readback")
             # Encode directly from the owned DIB buffer into bounded PNG
             # scanlines; no full-size buffer.raw or separate RGB image copy.
-            return encode_bgrx_png(buffer, width, height), width, height
+            png = _encode_bgrx_png(buffer, width, height, _MAX_SCREENSHOT_PNG)
+            return png, width, height
         finally:
             if previous is not None:
                 dest.SelectObject(previous)

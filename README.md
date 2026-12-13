@@ -513,7 +513,13 @@ python -m pytest
 python -m build
 ```
 
-The repository audit uses `git` to enumerate tracked files. For a Windows standalone build:
+The repository audit uses `git` to enumerate tracked files. Pure Python wheels and
+source checkouts work without Rust. For an editable install, run
+`python tools/build_native.py` to enable the Rust extension and
+`python tools/benchmark_native.py` to compare it with Python on synthetic data.
+
+Windows standalone builds compile the extension automatically. Install stable
+Rust 1.88+ with Cargo and matching C build tools (MSVC on standard Windows Rust).
 
 ```powershell
 python -m pip install ".[office,freeze]"

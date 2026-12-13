@@ -20,11 +20,13 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from . import hyperspeed_perf as perf
+from ._accelerate import ascii_json, json_line
 from ._version import VERSION
 from .cloud_secrets import load_device_token, read_token_file
 from .cloud_worker_profile import local_worker_budget
 from .config import serve_options
 from .launcher import child_environment, command
+from .pipe_io import line_reader
 from .remote_task_scheduler import (
     DeviceTaskScheduler,
     ResourceBusyError,
@@ -145,11 +147,7 @@ def encode_relay_result(relay_id: str, reply: dict) -> str:
     limit once relay IDs and escaping are added. Return a redacted RPC error
     instead of letting the edge terminate every in-flight request.
     """
-    wire = json.dumps(
-        {"kind": "rpc_result", "id": relay_id, "rpc": reply},
-        separators=(",", ":"),
-        ensure_ascii=True,
-    )
+    wire = ascii_json({"kind": "rpc_result", "id": relay_id, "rpc": reply})
     if len(wire) <= _MAX_FRAME:
         return wire
     error = {
@@ -157,11 +155,7 @@ def encode_relay_result(relay_id: str, reply: dict) -> str:
         "id": reply.get("id") if isinstance(reply, dict) else None,
         "error": {"code": -32000, "message": "ResponseTooLarge"},
     }
-    bounded = json.dumps(
-        {"kind": "rpc_result", "id": relay_id, "rpc": error},
-        separators=(",", ":"),
-        ensure_ascii=True,
-    )
+    bounded = ascii_json({"kind": "rpc_result", "id": relay_id, "rpc": error})
     if len(bounded) > _MAX_FRAME:
         raise ValueError("RPC response ID exceeds relay frame limit")
     return bounded
@@ -191,8 +185,9 @@ class LocalProxy:
 
     def _read_loop(self):
         assert self.process.stdout is not None
+        reader = line_reader(self.process.stdout)
         while True:
-            raw = self.process.stdout.readline(_MAX_FRAME + 1)
+            raw = reader.readline(_MAX_FRAME + 1)
             if not raw:
                 break
             if len(raw) > _MAX_FRAME or not raw.endswith(b"\n"):
@@ -259,9 +254,7 @@ class LocalProxy:
         self.initialized = True
 
     def _write(self, rpc):
-        wire = (
-            json.dumps(rpc, ensure_ascii=True, separators=(",", ":")) + "\n"
-        ).encode("utf-8")
+        wire = json_line(rpc, ascii_only=True)
         if len(wire) > _MAX_FRAME:
             raise ValueError("RPC frame too large")
         assert self.process.stdin is not None

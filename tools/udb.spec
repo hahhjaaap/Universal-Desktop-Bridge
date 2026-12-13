@@ -1,5 +1,6 @@
 from pathlib import Path
 import os
+import sysconfig
 
 from PyInstaller.utils.hooks import collect_data_files, collect_submodules, copy_metadata
 from udb.components import verified_assets
@@ -11,6 +12,10 @@ binaries = [
     (str(asset_root / item["binary"]), "udb/runtime/bin")
     for item in components
 ]
+# build --exe compiles and verifies this exact interpreter's extension first.
+native = base / "src/udb" / ("_native" + sysconfig.get_config_var("EXT_SUFFIX"))
+if native.is_file():
+    binaries.append((str(native), "udb"))
 assets = collect_data_files(
     "udb",
     includes=["*.ps1", "companion/*.ps1", "build_info.json", "plugin.template.json"],

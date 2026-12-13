@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from udb.launcher import worker_command
-from udb.pipe_io import write_all
+from udb.pipe_io import line_reader, write_all
 
 # The embeddable Windows runtime uses an isolated ._pth and omits the script
 # directory. Explicitly add this owned module directory for worker imports.
@@ -244,7 +244,8 @@ class Documents:
                     ).encode(),
                 )
                 proc.stdin.close()
-                line = proc.stdout.readline(262145)
+                reader = line_reader(proc.stdout)
+                line = reader.readline(262145)
                 task.check()
                 if not line or len(line) > 262144:
                     raise RuntimeError("Document worker output missing/too large")

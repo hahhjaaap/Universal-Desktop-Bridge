@@ -9,9 +9,16 @@ from __future__ import annotations
 import struct
 import zlib
 
+from . import _accelerate
+
 
 def encode_bgrx_png(buffer, width: int, height: int) -> bytes:
     """Convert 32-bit top-down BGRX to lossless RGB PNG without a full raw copy."""
+    return _encode_bgrx_png(buffer, width, height, 0)
+
+
+def _encode_bgrx_png(buffer, width, height, limit):
+    """A positive limit allows abandoning an oversized first pass."""
     if (
         type(width) is not int
         or type(height) is not int
@@ -23,6 +30,9 @@ def encode_bgrx_png(buffer, width: int, height: int) -> bytes:
     stride = width * 4
     if len(src) != stride * height:
         raise ValueError("Mismatched BGRX buffer length")
+
+    if _accelerate.native is not None:
+        return _accelerate.native.encode_bgrx_png(src, width, height, limit)
 
     scanline = width * 3 + 1
     rows = bytearray(scanline * height)

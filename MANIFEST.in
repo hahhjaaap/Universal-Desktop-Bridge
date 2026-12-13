@@ -13,3 +13,5 @@ prune tests
 include plugin.json
 
 include install.ps1
+include native/Cargo.toml native/Cargo.lock native/LICENSES.txt
+recursive-include native/src *.rs

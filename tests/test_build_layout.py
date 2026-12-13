@@ -16,6 +16,9 @@ from udb import build
 def package_tree(tmp_path, monkeypatch):
     base, output = tmp_path / "source", tmp_path / "candidate"
     (base / "tools").mkdir(parents=True)
+    (base / "native").mkdir()
+    (base / "native/Cargo.toml").write_text("[package]")
+    (base / "native/LICENSES.txt").write_text("native licenses")
     output.mkdir()
     (base / "LICENSE").write_text("public license")
     (base / "install.ps1").write_text("# fixed public installer")
@@ -42,6 +45,9 @@ def test_onedir_archive_hashes_complete_runtime_and_omits_adjacent_owner_state(
         names = package.namelist()
         assert "UDB/_internal/python311.dll" in names
         assert "UDB/_internal/udb/desktop_guest.py" in names
+        assert (
+            package.read("UDB/THIRD_PARTY_NOTICES/udb-native.txt") == b"native licenses"
+        )
         assert not any("state/" in name or name.endswith("owner.log") for name in names)
         for line in package.read("UDB/STANDALONE-SHA256SUMS").decode().splitlines():
             expected, name = line.split("  ", 1)

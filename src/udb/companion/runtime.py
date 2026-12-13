@@ -7,7 +7,6 @@ Legacy imports continue to resolve to the canonical classes and constants.
 from __future__ import annotations
 
 import argparse
-import base64
 import json
 import os
 import shutil
@@ -19,6 +18,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from udb._accelerate import base64_text
 from udb._version import VERSION
 from udb.companion.processes import ManagedProcess, watch_parent
 
@@ -155,7 +155,7 @@ class Runtime:
                     if session.done and code is not None
                     else "interrupted",
                     exit_code=code,
-                    output_base64=base64.b64encode(chunks).decode(),
+                    output_base64=base64_text(chunks),
                     earliest_offset=session.position - len(chunks),
                     next_offset=session.position,
                     terminal_mode=session.mode,

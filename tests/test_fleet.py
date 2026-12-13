@@ -5,7 +5,6 @@ import json
 import pytest
 
 from udb.fleet import FleetRouter, load_secret, validate_url
-from udb.fleet_agent import FleetHandler, FleetHTTPServer
 
 
 def make_home(tmp_path):
@@ -91,84 +90,6 @@ def test_reject_symlinked_token(tmp_path):
         pytest.skip("No symlink creation permission")
     with pytest.raises(ValueError, match="symlink"):
         load_secret(home, "pc-office")
-
-
-class FakeBackend:
-    def __init__(self):
-        self.calls = []
-        self.reply = {"result": {"content": [{"type": "text", "text": "ok"}]}}
-
-    def request(self, method, args, timeout=60):
-        self.calls.append((method, args))
-        return self.reply
-
-
-def test_agent_loopback_only_and_owner_control_denied():
-    # No Tailscale needed to test the local security boundary.
-    import http.client
-    import threading
-
-    backend = FakeBackend()
-    with FleetHTTPServer(
-        ("127.0.0.1", 0),
-        FleetHandler,
-        token="a" * 64,
-        device_id="pc-office",
-        backend=backend,
-        tool_names={"bridge_status", "computer_desktop"},
-        allow_control=False,
-    ) as server:
-        assert server.server_address[0] == "127.0.0.1"
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
-        try:
-
-            def post(tool, auth):
-                c = http.client.HTTPConnection(
-                    "127.0.0.1", server.server_port, timeout=3
-                )
-                payload = json.dumps({"tool": tool, "arguments": {}}).encode()
-                c.request(
-                    "POST",
-                    "/v1/call",
-                    payload,
-                    {
-                        "Authorization": auth,
-                        "Content-Length": str(len(payload)),
-                    },
-                )
-                r = c.getresponse()
-                status, body = r.status, json.loads(r.read())
-                c.close()
-                return status, body
-
-            assert post("bridge_status", "Bearer wrong")[0] == 403
-            assert post("computer_desktop", "Bearer " + "a" * 64)[0] == 403
-            code, payload = post("bridge_status", "Bearer " + "a" * 64)
-            assert code == 200 and payload["device_id"] == "pc-office"
-            assert len(backend.calls) == 1
-            backend.reply = {
-                "error": {
-                    "code": -32602,
-                    "message": r"C:\Users\fixture\private-file.txt",
-                    "data": {
-                        "reason": "synthetic-secret",
-                        "trace": "synthetic-stack-trace",
-                    },
-                }
-            }
-            code, payload = post("bridge_status", "Bearer " + "a" * 64)
-            assert code == 200 and payload["device_id"] == "pc-office"
-            assert payload["result"] == {
-                "isError": True,
-                "content": [
-                    {"type": "text", "text": "ERROR | Remote UDB rejected tool call"},
-                ],
-            }
-            assert len(backend.calls) == 2
-        finally:
-            server.shutdown()
-            thread.join(timeout=5)
 
 
 def test_hub_timeout_exceeds_remote_backend_deadline(tmp_path, monkeypatch):

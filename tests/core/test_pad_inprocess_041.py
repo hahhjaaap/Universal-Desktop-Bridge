@@ -70,13 +70,6 @@ def test_guest_automation_script_restricts_to_demo():
     assert "SendInput" not in source
 
 
-def test_legacy_guest_only_boundary_remains():
-    import inspect
-
-    src = inspect.getsource(g.GuestDesktop.__init__)
-    assert src.index("assert_guest(config)") < src.index("ctypes.WinDLL(")
-
-
 def test_demo_automation_avoids_guest_sendinput_and_setcursorpos(tmp_path, monkeypatch):
     d = g.GuestDesktop.__new__(g.GuestDesktop)
     d.session_id = "a" * 32

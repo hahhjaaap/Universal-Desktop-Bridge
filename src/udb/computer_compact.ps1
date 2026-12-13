@@ -19,7 +19,19 @@ function Udb-Path([string]$Path) {
     return $full
 }
 function Udb-Sha([string]$Path) {
-    return (Get-FileHash -LiteralPath (Udb-Path $Path) -Algorithm SHA256).Hash.ToLowerInvariant()
+    # Use the .NET streaming implementation: Get-FileHash depends on
+    # PowerShell module discovery, which can be unavailable in Windows CI.
+    $stream = [IO.File]::OpenRead((Udb-Path $Path))
+    try {
+        $algorithm = [Security.Cryptography.SHA256]::Create()
+        try {
+            return [BitConverter]::ToString($algorithm.ComputeHash($stream)).Replace('-', '').ToLowerInvariant()
+        } finally {
+            $algorithm.Dispose()
+        }
+    } finally {
+        $stream.Dispose()
+    }
 }
 function Udb-Info([string]$Path) {
     $item = Get-Item -LiteralPath (Udb-Path $Path) -Force

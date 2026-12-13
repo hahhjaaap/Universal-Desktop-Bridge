@@ -31,10 +31,23 @@ def test_compact_expands_to_existing_powershell_job():
 @pytest.mark.skipif(os.name != "nt", reason="Windows PowerShell")
 def test_compact_real_powershell_verified_file_and_json(tmp_path):
     def run(code):
-        exe, args = compact_command("udb:compact", [code])
+        # Reproduce a runner where the optional Get-FileHash cmdlet is
+        # unavailable, without modifying the host's installed modules.
+        unavailable = "function Get-FileHash { throw 'Get-FileHash is unavailable' }; "
+        exe, args = compact_command("udb:compact", [unavailable + code])
         return subprocess.run(
             [exe, *args], cwd=tmp_path, capture_output=True, text=True, timeout=20
         )
+
+    binary = tmp_path / "binary data.bin"
+    payload = bytes(range(256)) * 4097
+    binary.write_bytes(payload)
+    qbinary = "'" + str(binary).replace("'", "''") + "'"
+    result = run(f"Report (Udb-Sha {qbinary})")
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == hashlib.sha256(payload).hexdigest()
+    # A disposed read stream must not keep the file locked on Windows.
+    binary.unlink()
 
     file = tmp_path / "config.json"
     q = "'" + str(file).replace("'", "''") + "'"

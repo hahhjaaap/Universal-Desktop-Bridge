@@ -1855,16 +1855,43 @@ class Desktop:
         height = max(1, round(capture_height * scale))
         if not hasattr(self, "_surfaces"):
             self._surfaces = {}
-        # Retain at most one primary surface and one relay-size fallback.
-        slot = max_width == 512
-        source = win32gui.GetDC(None)
-        try:
+
+        def surface_for(source, slot, size):
             surface = self._surfaces.get(slot)
-            if surface is None or surface.size != (width, height):
+            if surface is None or surface.size != size:
                 if surface:
                     self._surfaces.pop(slot).close()
-                surface = CaptureSurface(source, width, height)
+                surface = CaptureSurface(source, *size)
                 self._surfaces[slot] = surface
-            return surface.read(source, box, _MAX_SCREENSHOT_PNG), width, height
+            return surface
+
+        source = win32gui.GetDC(None)
+        try:
+            size = (width, height)
+            if (
+                (capture_width, capture_height) == (width * 2, height * 2)
+                and width <= 960
+                and height <= 720
+                and hasattr(getattr(_accelerate.native, "FrameEncoder", None), "latest")
+            ):
+                size = (capture_width, capture_height)
+            surface = surface_for(source, False, size)
+            png = surface.read(
+                source, box, _MAX_SCREENSHOT_PNG, half=size != (width, height)
+            )
         finally:
             win32gui.ReleaseDC(None, source)
+        if png is not None:
+            return png, width, height
+        # Resize the same authorized frame. A second screen acquisition could
+        # observe a later game state, or a different foreground window.
+        factor = min(512 / capture_width, 384 / capture_height)
+        size = (
+            max(1, round(capture_width * factor)),
+            max(1, round(capture_height * factor)),
+        )
+        small = surface_for(surface.dc, True, size)
+        png = small.read(surface.dc, (0, 0, *surface.size), _MAX_SCREENSHOT_PNG)
+        if png is None:
+            raise PolicyError("Capture exceeds relay budget")
+        return png, *size

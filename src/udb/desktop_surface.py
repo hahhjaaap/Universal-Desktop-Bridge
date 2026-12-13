@@ -37,6 +37,8 @@ class CaptureSurface:
             *([ctypes.c_int] * 4),
             w.DWORD,
         ]
+        g.SetStretchBltMode.argtypes = [w.HDC, ctypes.c_int]
+        g.SetBrushOrgEx.argtypes = [w.HDC, ctypes.c_int, ctypes.c_int, ctypes.c_void_p]
         g.GdiFlush.argtypes = []
         self.bitmap = self.previous = None
         self.dc = g.CreateCompatibleDC(source)
@@ -63,9 +65,16 @@ class CaptureSurface:
             self.close()
             raise
 
-    def read(self, source, box, limit):
+    def read(self, source, box, limit, *, half=False):
         left, top, right, bottom = box
         width, height = self.size
+        # BLACKONWHITE erases fine strokes on reduction. HALFTONE also
+        # blurs 1:1 copies on some drivers, so use COLORONCOLOR there.
+        mode = 3 if self.size == (right - left, bottom - top) else 4
+        if not self.gdi.SetStretchBltMode(self.dc, mode) or (
+            mode == 4 and not self.gdi.SetBrushOrgEx(self.dc, 0, 0, None)
+        ):
+            raise PolicyError("Windows refused the capture stretch mode")
         # On clipped displays even a successful blit may leave untouched pixels.
         # Never disclose pixels from an earlier observation.
         ctypes.memset(self.buffer, 0, ctypes.sizeof(self.buffer))
@@ -86,6 +95,14 @@ class CaptureSurface:
             or not self.gdi.GdiFlush()
         ):
             raise PolicyError("Windows refused the screen capture")
+        if hasattr(self.encoder, "latest"):
+            return self.encoder.latest(
+                memoryview(self.buffer).cast("B"),
+                width // 2 if half else width,
+                height // 2 if half else height,
+                limit,
+                half,
+            )
         if self.encoder:
             return self.encoder.encode(
                 memoryview(self.buffer).cast("B"), width, height, limit

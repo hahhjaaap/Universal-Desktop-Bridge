@@ -76,6 +76,11 @@ provision new peers or replace Cloudflare Account Fleet.
   they do not become new MCP or HTTP endpoints.
 - `requests(status, created)` and `jobs(status)` indexes accelerate queue
   lookup on existing SQLite databases; schema initialization is idempotent.
+- The owner monitor checks both queues with one indexed read. Only an immediate
+  transaction may claim queued work. After the claim commits, `Agent._run_claimed`
+  rechecks the relevant scope, runs once and records the outcome. Automatic
+  writes hold the source lock through the audit. Media workers recheck the
+  download grant and Sandbox jobs recheck the project, root and token.
 - Source write proposals store full bounded new text, but only a bounded diff
   preview. Large/truncated diffs explicitly instruct local full-file review.
   Do not silently truncate approval context or bypass owner authorization.
@@ -123,6 +128,26 @@ provision new peers or replace Cloudflare Account Fleet.
 - `udb.desktop_guest`: intentionally self-contained guest payload copied
   into an isolated Sandbox. Do not split it into imports without changing
   the guest deployment protocol and testing the resulting boundary.
+
+## Execution and recovery
+
+- Both Windows entry points use `desktop_control.DesktopSession` within their
+  own serialized lanes. Each engine binds to one grant. A new grant starts
+  with fresh window observations. Sandbox mailbox and batch actions use the
+  guest dispatcher, which is packaged separately and runs inside the guest.
+- Browser and desktop plans share scalar evidence checks and exclusive file
+  creation in `fastpath.claim_receipt`. Each keeps its own fields, deadline,
+  digest and namespace. Desktop claims and potentially mutating browser plans
+  sync to disk before dispatch. Read-only browser claims close before dispatch.
+  An incomplete or unreadable claim never authorizes another execution.
+- Run `PYTHONPATH=src python tools/benchmark_execution.py` from the checkout
+  with the project dependencies installed. To compare revisions, point
+  `PYTHONPATH` at each revision's source using the same interpreter, script
+  and native build. Alternate runs on the same disk. Times are medians of
+  seven groups. Traced bytes are a separate single invocation. Linux RSS
+  covers the benchmark process. Browser reads use a stub page with real
+  receipt I/O. Desktop status uses no Windows input. Neither measures network
+  latency or live ChatGPT performance.
 
 ## Browser and host lifecycle
 

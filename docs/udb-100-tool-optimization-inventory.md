@@ -1,5 +1,7 @@
 # Kiểm kê và đề xuất hoàn tất 100 tối ưu từng công cụ UDB
 
+> **Historical engineering record — not a current runbook or performance guarantee.** Original dates, experiments and observations are retained. For current behavior and release gates, see [current source and release status](current-version.md) and [documentation index](README.md).
+
 **Ngày kiểm kê:** 2026-11-15. **Nguồn catalog:** `cloudflare/src/fleet-tool-catalog.json` (blob SHA `343948f31d71c267eeaa134fbd0faa63d85f19ff`, 41 public tools trên `main`). **Phạm vi:** repository `hahhjaaap/Universal-Desktop-Bridge`. **Trạng thái:** BẢN KẾ HOẠCH ĐỀ XUẤT, không phải một đợt benchmark hay chứng nhận đã triển khai.
 
 ## 1. Quy tắc xác nhận hoàn thành

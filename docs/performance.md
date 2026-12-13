@@ -1,5 +1,7 @@
 # Runtime costs and maintenance
 
+> **Historical engineering record — not a current runbook or performance guarantee.** Original dates, experiments and observations are retained. For current behavior and release gates, see [current source and release status](current-version.md) and [documentation index](README.md).
+
 > **Historical evidence:** Earlier run counts/benchmarks are not current UDB 0.12.0 CI results. The UDB Aura extension is retired from source. See [version/status](current-version.md).
 
 ## Automatic Windows Cloud RPC worker budget (staging candidate)

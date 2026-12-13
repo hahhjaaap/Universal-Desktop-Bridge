@@ -1,5 +1,7 @@
 # Verified desktop window references (PR #229)
 
+> **Security design reference.** Retains the original threat boundaries; verify implementation and acceptance against [current source and release status](../current-version.md). No authorization or deployed-state claim.
+
 A batch may bind a later action to an earlier unique observation with an exact PID, class and title. HWNDs and titles can change while Windows is processing a call. A visible target, a prevalidated plan and a resolved handle establish the expected target at observation and step resolution (`src/udb/computer_desktop.py:161–220,1193–1217,1288–1305`).
 
 | Question | Evidence and risk |

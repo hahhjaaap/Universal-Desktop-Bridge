@@ -1,5 +1,7 @@
 # UDB: multi-window desktop workflows with verified identity
 
+> **0.17 source reference.** Verify the installed build, actual tool schemas, permissions and deployed services independently. [current source and release status](current-version.md).
+
 ## Why this exists
 
 An owner-granted Windows desktop can contain multiple applications, but a

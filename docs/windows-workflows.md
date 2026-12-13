@@ -1,5 +1,7 @@
 # Browser and Windows workflows
 
+> **0.17 source reference.** Verify the installed build, actual tool schemas, permissions and deployed services independently. [current source and release status](current-version.md).
+
 > Check the installed Windows build and the Cloudflare deployment separately. See [current release and candidate versions](current-version.md).
 
 UDB keeps ordinary web work in a private background Chrome/Edge profile. Windows

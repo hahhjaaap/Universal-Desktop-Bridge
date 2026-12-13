@@ -1,5 +1,7 @@
 # Opt-in shared worker for read-only bridge status
 
+> **Operator-only / opt-in reference.** Historical staging settings and results are not current deployment evidence. Reconfirm the exact environment and owner approval before actions. [current source and release status](current-version.md).
+
 On Windows, each `LocalProxy` may start a short process tree for the
 one-file UDB executable. A burst of parallel `bridge_status` calls can
 therefore leave several long-lived local stdio workers in the same WebSocket

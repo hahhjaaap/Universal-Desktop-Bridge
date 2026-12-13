@@ -1,5 +1,7 @@
 # UDB 100-step roadmap: implementation group 51–60
 
+> **Historical engineering record — not a current runbook or performance guarantee.** Original dates, experiments and observations are retained. For current behavior and release gates, see [current source and release status](current-version.md) and [documentation index](README.md).
+
 This group implements the **proposed** tool-by-tool milestones in
 [the inventory proposal (PR #194)](https://github.com/hahhjaaap/Universal-Desktop-Bridge/pull/194). It does not infer
 a missing mapping of historical steps 31–40. All changes are isolated from

@@ -1,5 +1,7 @@
 # HyperSpeed 2.0: guarded desktop batch (experimental)
 
+> **Historical engineering record — not a current runbook or performance guarantee.** Original dates, experiments and observations are retained. For current behavior and release gates, see [current source and release status](current-version.md) and [documentation index](README.md).
+
 This change extends the **existing** owner-authorized `computer_desktop(action="batch")` without adding a new public tool, increasing Windows privileges, or enabling any background permission. It is a narrow way to save multiple ChatGPT ↔ MCP round trips while preserving the existing 1–12 step limit and 20-second local deadline.
 
 ## Example

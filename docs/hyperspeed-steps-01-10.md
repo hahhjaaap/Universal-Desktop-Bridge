@@ -1,5 +1,7 @@
 # UDB HyperSpeed 2.0 — foundation steps 01–10
 
+> **Historical engineering record — not a current runbook or performance guarantee.** Original dates, experiments and observations are retained. For current behavior and release gates, see [current source and release status](current-version.md) and [documentation index](README.md).
+
 This is a **new 100-step architectural speedup program**, separate from the
 prior per-tool 100-step optimization inventory. It implements an opt-in,
 payload-free measurement foundation; it **does not** make Chrome/desktop calls

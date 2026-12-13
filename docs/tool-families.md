@@ -1,10 +1,12 @@
 # Compact tool families and compatibility
 
-The reviewed source groups the 63 native/legacy public interfaces into **44 public
-tools**, retaining **all 71 backend implementations** and their old callable
-names. The newly added `open_chatgpt` is an independent owner-gated action, not
-an alias that grants additional browser or computer permissions. Check `udb tools` for the catalog of an installed build. Source changes
-do not replace the immutable v0.12.0 release, upgrade Windows or deploy a Worker.
+The current source groups native/legacy operations into canonical public
+tool families while retaining compatible original callable names. Inspect
+`udb tools` for the exact installed catalog and actual MCP discovery for the
+granted subset. The generated Fleet schema derives from the Windows registry;
+neither a historical count nor discovery grants execution. See
+[current version](current-version.md). The open_chatgpt action remains
+independently owner-gated.
 
 | Public family | Actions | Original operations retained |
 | --- | --- | --- |

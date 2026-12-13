@@ -11,8 +11,10 @@ The published 0.16.0 tag points to `26de3393bfdc770f2694af7ef3db0fbe9f07d7d1`.
 The integrated 0.17 candidate includes the native game improvements, attended
 setup/Fleet changes and Orbit Desktop from PRs #305–307. The PR #307 head
 passed its five CI workflows and 118 focused Windows source tests. These
-are historical pre-version-bump results, not acceptance of the exact 0.17
-artifact or a live Windows reboot.
+are historical pre-version-bump results. PR #308 subsequently passed all five
+PR workflows and merged as `baa7335aee0ca089fca49bd34ea992de8d76fd9e`.
+Neither result proves live sign-in/reboot, paired-device acceptance, or
+publication of the exact 0.17 artifact.
 
 ## Release approval
 

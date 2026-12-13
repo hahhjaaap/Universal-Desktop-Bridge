@@ -1,5 +1,7 @@
 # Owner maintenance checklist
 
+> **0.17 source reference.** Verify the installed build, actual tool schemas, permissions and deployed services independently. [current source and release status](current-version.md).
+
 - [ ] Verify the active `main` ruleset covers `refs/heads/main`, requires pull
       requests, blocks branch deletion and force-pushes, and applies to
       administrators. An empty bypass list applies the rules to all actors.

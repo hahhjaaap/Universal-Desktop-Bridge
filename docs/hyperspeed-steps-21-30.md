@@ -1,5 +1,7 @@
 # HyperSpeed 2.0: Windows UI Automation worker (21–30)
 
+> **Historical engineering record — not a current runbook or performance guarantee.** Original dates, experiments and observations are retained. For current behavior and release gates, see [current source and release status](current-version.md) and [documentation index](README.md).
+
 **Status: opt-in canary implementation.** No change is made to the owner's
 computer, Windows grant, Cloudflare configuration, or desktop permissions by
 this PR. It is not a demonstration of 5–6-second end-to-end latency.

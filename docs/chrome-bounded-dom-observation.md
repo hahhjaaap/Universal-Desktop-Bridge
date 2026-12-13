@@ -1,5 +1,7 @@
 # Chrome read observation: bounded visibility scan
 
+> **Historical engineering record — not a current runbook or performance guarantee.** Original dates, experiments and observations are retained. For current behavior and release gates, see [current source and release status](current-version.md) and [documentation index](README.md).
+
 ## Source-level bottleneck
 
 The UDB-owned Chrome `read` action returns at most **120 visible

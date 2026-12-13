@@ -1,6 +1,8 @@
 # UDB account fleet MCP (opt-in)
 
-This is a **staging-only candidate** for one Cloudflare Access-authenticated MCP resource
+> The checked-in flags do not establish public availability. Keep current per-device connections until verified Fleet linking succeeds. [current source and release status](current-version.md).
+
+This is an **opt-in 0.17 source feature** for one Cloudflare Access-authenticated MCP resource
 serving several approved Windows UDB agents, without introducing a Tailscale dependency.
 Legacy `/v1/devices/{device_id}/mcp` remains supported.
 
@@ -29,7 +31,7 @@ Display names are hints only; duplicated names do not affect routing.
 The target `device_id` is removed before forwarding tool arguments to Windows.
 
 The account gateway provides a stable versioned catalog even when every
-machine is offline. Its 40 public schemas are generated from the authoritative
+machine is offline. Its Windows tool schemas are generated from the authoritative
 `udb.registry.catalog()` implementation, which introspects the actual Windows
 MCP handlers and merges the Companion schemas and shared action families.
 The generated projection is checked in at
@@ -97,7 +99,9 @@ A browser approval never grants local Windows computer access, and an MCP tool c
 approve enrollment or Windows permissions. A device going offline is never substituted
 by another machine. A failed or uncertain mutating call is **not** replayed.
 
-## Isolated staging resources provisioned (2026-11-15)
+## Historical isolated staging evidence (2026-11-15)
+
+The following dated deployment record is not a current live configuration or permission to deploy. Reconfirm identities, flags, and acceptance in the actual environment.
 
 Cloudflare Access application **UDB Fleet Isolated Staging MCP** was created
 with application ID `d6c82311-ce00-4709-ae2a-61c3e4005a8f`.
@@ -175,7 +179,7 @@ Never copy live device tokens, owner grants, Credential Manager values or
 Durable Object namespaces into the test Worker. Do not expand this Access
 allowlist without separate, explicit owner approval.
 
-## Safe one-machine canary enrollment without public registration
+## Historical isolated canary procedure (operator review required)
 
 The staging Worker keeps `UDB_ENABLE_PRIVATE_ENROLLMENT=false` until an
 attended Windows owner explicitly selects a **disposable UDB_HOME** and a

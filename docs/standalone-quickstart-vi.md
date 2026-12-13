@@ -1,130 +1,72 @@
-# Khởi động UDB qua Cloudflare
+# Hướng dẫn cài đặt và kết nối UDB
 
-Trước khi cài hoặc nâng cấp, xem [phiên bản Windows đang phát hành](current-version.md) và [cách xác minh tệp cài](release-security.md). Sau khi cài, chạy `udb version --json` để kiểm tra phiên bản và mã bản dựng trên máy.
+> Mã nguồn hiện là 0.17.0; bản Windows đã phát hành tại thời điểm rà soát
+> là v0.16.0. Xem [trạng thái phiên bản](current-version.md). Các tính năng
+> Orbit Desktop chỉ có trên bản cài chứa mã nguồn tương ứng.
 
-Chạy trong PowerShell trên **chính máy Windows** với tài khoản chủ máy (chỉ
-thực hiện ghép nối khi người dùng có mặt):
+## 1. Cài trên Windows x64
 
-```powershell
-udb setup
-```
+Tải đúng bản đã phát hành từ [GitHub Releases](https://github.com/hahhjaaap/Universal-Desktop-Bridge/releases).
+Kiểm tra checksum, nguồn gốc build và script cài đặt theo
+[hướng dẫn xác minh](release.md) trước khi chạy. Bản EXE hiện chưa có
+chữ ký Authenticode của nhà phát hành. Không tắt bảo mật Windows để cài.
 
-`udb setup` tự tạo yêu cầu ghép nối có thể khôi phục và khởi động Cloud Agent.
-Chủ máy so sánh device ID/fingerprint và approve trên trang Cloudflare Access.
-Chỉ cần chạy `udb start` riêng khi chủ máy muốn khởi động lại phiên sau khi đã dừng. Không cần
-mã mời hoặc admin key. Trang handoff hiển thị URL MCP và hướng dẫn OAuth.
-Sau OAuth, gọi `bridge_status` để xác minh; ở Fleet mode, gọi
-`list_devices` trước rồi `bridge_status` với đúng `device_id`.
-`udb mcp-config` vẫn xuất URL HTTPS riêng của từng máy để tương thích.
-Khi account Fleet được bật và máy đã liên kết, hãy dùng URL chung
-`/v1/account/mcp` do `udb setup` hiển thị và chỉ thêm một plugin.
-Cờ cũ `--edit` không còn mở wizard Tunnel.
-Lỗi ghép nối phải được xử lý theo Cloudflare; không nhập runtime API key
-hoặc Tunnel ID vào trình thiết lập mới.
+Bản managed không cần cài Python, Node.js hoặc Git. Cài bằng tài khoản
+Windows của bạn, không cần quyền quản trị. Có thể dùng bản ZIP portable
+đã xác minh thay thế. Mở UDB từ Start hoặc mở EXE.
 
-## Bộ lệnh ngắn, dễ nhớ
+## 2. Kết nối lần đầu
 
-Gõ `udb --help` hoặc `udb help` để chỉ xem các lệnh thường dùng:
+1. Chọn **Connect** (Kết nối) trên UDB hoặc chạy `udb setup`.
+2. Đăng nhập trang Cloudflare Access; đối chiếu mã nhận diện/fingerprint
+   với máy đang cài UDB rồi phê duyệt đúng thiết bị.
+3. UDB lưu credential riêng vào Windows Credential Manager và mở Cloud Agent.
+4. Chọn **Copy MCP address** rồi **Open ChatGPT**. Nếu chưa có kết nối UDB,
+   thêm custom MCP server trong ChatGPT và xác nhận OAuth trực tiếp.
+5. Trong ChatGPT, gọi `bridge_status`. Nếu đã dùng Account Fleet, gọi
+   `list_devices` trước, chọn đúng `device_id`.
+6. Khi cần điều khiển máy, cấp quyền Windows riêng ngay trên UDB. Quyền
+   nền/trình duyệt và quyền sửa source cũng được kiểm soát riêng.
 
-| Lệnh | Khi nào dùng |
+Quy trình trên cần Cloudflare relay đã được quản trị viên cấu hình và cấp
+phép enrollment. Hiện chưa xác nhận dịch vụ đăng ký công cộng hoặc App
+Directory. Không tự nhập admin key, sao chép token từ máy khác, tắt Access
+hoặc dùng URL không do thiết lập UDB xác minh.
+
+## 3. Lần mở máy tiếp theo
+
+Trên ứng viên 0.17, hồ sơ cài mới mặc định mở GUI đầy đủ khi đăng nhập
+Windows, có tùy chọn tắt trong wizard/Cài đặt. Hồ sơ cũ giữ lựa chọn đã lưu.
+Bật tự kết nối nếu muốn tái sử dụng pairing. Không cần ghép lại khi credential
+và OAuth còn hợp lệ. Quyền điều khiển Windows có thời hạn riêng.
+
+## 4. Dùng nhiều máy
+
+Khi Account Fleet đã được triển khai và mỗi máy được liên kết đúng tài khoản,
+dùng chung URL `/v1/account/mcp` trong một kết nối ChatGPT. Mỗi lệnh phải
+chỉ định thiết bị. Nếu chưa bật Fleet, dùng URL riêng từng máy. Kiểm tra URL
+do wizard hoặc `udb mcp-config` cung cấp; không tự đổi đường dẫn.
+
+## 5. Lệnh cần nhớ
+
+| Lệnh | Công dụng |
 | --- | --- |
-| `udb` (hoặc `udb start`) | Bắt đầu sử dụng UDB |
-| `udb setup` | Ghép nối thiết bị qua Cloudflare |
-| `udb stop` | Dừng UDB headless |
-| `udb gui` | Mở ứng dụng quản lý |
-| `udb status` | Xem trạng thái |
-| `udb doctor` | Kiểm tra nguyên nhân lỗi |
-| `udb live` | Xem hoạt động đang diễn ra |
-| `udb update --check` | Xem có phiên bản mới hay không |
+| `udb gui` | Mở ứng dụng |
+| `udb setup` | Thiết lập/khôi phục |
+| `udb start` / `udb stop` | Bật/tắt phiên nền |
+| `udb version --json` | Kiểm tra bản đang chạy |
+| `udb status --json` | Xem trạng thái cục bộ |
+| `udb doctor --cloud --json` | Chẩn đoán kết nối |
+| `udb live` / `udb live --gui` | Xem hoạt động |
+| `udb update --check` | Kiểm tra bản phát hành mới |
+| `udb help vi` | Trợ giúp tiếng Việt |
 
-Những lệnh kỹ thuật và khôi phục vẫn dùng được, nhưng không chiếm chỗ
-trong trợ giúp mặc định. Gõ `udb help advanced` để xem danh sách đầy đủ
-(`udb rollback`, `udb reconnect`, `udb tools`, `udb mcp-config`, v.v.).
-`udb logs` vẫn chạy như cũ nhưng nên dùng `udb live` khi theo dõi nhật ký.
-Các thay đổi này chỉ có trong mã nguồn/phiên bản có bổ sung lệnh `help`;
-bản cài v0.12.0 đã phát hành ngày 11/11/2026 không tự được cập nhật.
-Xem [kế hoạch tương thích, nâng cấp và rollback](cli-migration.md) trước khi
-thay lệnh trong script hoặc cập nhật bản cài Windows.
+Cập nhật hoặc rollback từ terminal có chủ máy trực tiếp, bên ngoài tác vụ
+UDB đang chạy. Kiểm tra bản phát hành và sao lưu dữ liệu trước.
+`udb update` và `udb rollback` có xác nhận tương tác; đừng dùng --yes
+chỉ để bỏ qua kiểm tra.
 
-## Terminal-first: trợ giúp và thao tác an toàn
-
-Bản mã nguồn sau PR #167 hỗ trợ:
-
-```powershell
-udb help
-udb help vi
-udb help advanced
-udb help doctor
-udb update --check
-```
-
-Gõ nhầm lệnh thông dụng (ví dụ `udb statu`) sẽ hiển thị gợi ý
-`udb status`, thay vì một danh sách dài lệnh kỹ thuật.
-`udb help vi` hiển thị nhóm lệnh ngắn bằng tiếng Việt.
-
-Khi chạy trực tiếp trong Terminal có tương tác, `udb update` yêu cầu
-nhập `UPDATE`; `udb rollback` yêu cầu nhập `ROLLBACK`. Enter hoặc
-nhập sai sẽ hủy trước khi chạy installer. `udb update --check`
-chỉ kiểm tra nên không cần xác nhận. Chỉ dùng `--yes` khi đã chủ
-động chấp nhận thay đổi. Các lệnh JSON/tự động hóa không tương tác được
-giữ tương thích để không làm hỏng script cũ, vì vậy nên giới hạn quyền
-thực thi chúng và không tự đưa vào quy trình không kiểm soát.
-
-Đây là thay đổi mã nguồn mới, **không tự cập nhật bản UDB đang cài**;
-chỉ có hiệu lực sau một bản phát hành và cài đặt được phê duyệt.
-
-## Luồng enrollment tương thích cũ
-
-`udb connect --enroll` là lối enrollment legacy dành cho hệ thống còn dùng
-quy trình quản trị cũ. Không dùng nó thay cho luồng thiết lập mới.
-Trên máy mới, ưu tiên `udb setup` như phần trên; quy trình hiện hành dùng
-trang Access approval và Credential Manager recovery. Hướng dẫn về lệnh
-legacy được giữ tại [đăng ký thiết bị riêng tư](private-device-enrollment-vi.md).
-
-## Kết nối ChatGPT
-
-`udb connect` là lối vào ChatGPT cho **máy đã được ghép nối hợp lệ**.
-Đối với hệ thống **dùng riêng**, không cần đăng UDB lên danh mục công khai:
-trong ChatGPT Plugins chọn **Add custom MCP server**, dán MCP endpoint
-mà Terminal cung cấp và đăng nhập OAuth do chủ hệ thống thiết lập.
-Không có tính năng nào tự cài plugin,
-tự cấp quyền Windows hoặc dùng chung token của chủ dự án.
-
-```powershell
-udb connect
-udb connect --no-browser
-udb connect --json
-```
-
-Máy mới chưa có tài khoản/ghép thiết bị sẽ báo `needs_enrollment`:
-hiện **chưa có dịch vụ đăng ký tự phục vụ công khai**. Chưa thể tuyên bố
-"tải xuống là kết nối ChatGPT ngay" cho mọi người dùng. Xem
-[thiết kế UDB Connect](managed-one-click-connect.md) để biết phần backend,
-OAuth và phát hành app công khai cần hoàn thành.
-
-## Xem Live
-
-```powershell
-udb live
-udb live --gui
-```
-
-`udb live` theo dõi lời gọi công cụ trong terminal. `udb live --gui`,
-**UDB Live** trong Start Menu và **Ctrl+Alt+U** mở cửa sổ nhật ký.
-Trong UDB Manager, **Ctrl+Shift+L** mở tab Live.
-
-Các lời gọi qua Cloudflare hiện `CALLING`, sau đó là `PASS`, `ERROR`
-hoặc `RUNNING` khi tác vụ được giao chạy nền. Nhật ký có mã lời gọi và
-thời gian xử lý. Bạn có thể đóng cửa sổ Live trong khi Cloud Agent vẫn chạy.
-
-## Chẩn đoán
-
-```powershell
-udb status --json
-udb doctor --cloud --json
-udb logs --once
-```
-
-`udb gui` mở bảng duyệt quyền và thao tác bàn giao đăng nhập ngay trên
-Windows. `udb quickstart` chỉ chạy tiến trình hỗ trợ Windows để kiểm tra
-trước khi ghép nối. UDB dùng Cloudflare cho các kết nối MCP.
+Nếu lỗi, xem [chẩn đoán](remote-device-troubleshooting.md) và
+[checklist ghép nối](pairing-checklist-vi.md). Đừng gửi credential, log riêng
+tư hoặc dữ liệu kế toán lên GitHub. Lỗi timeout không có nghĩa thao tác
+chưa xảy ra; kiểm tra kết quả trước khi thử lại.

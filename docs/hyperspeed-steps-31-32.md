@@ -1,5 +1,7 @@
 # HyperSpeed 2.0 — experimental UIA snapshot cache (steps 31–32)
 
+> **Historical engineering record — not a current runbook or performance guarantee.** Original dates, experiments and observations are retained. For current behavior and release gates, see [current source and release status](current-version.md) and [documentation index](README.md).
+
 **Status: off-by-default experimental canary; not approved for rollout.** This patch is limited to
 the existing allowlisted read-only `snapshot` action. The installed UDB
 instance, owner permission, persistent-worker default and Cloudflare deployment

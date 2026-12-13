@@ -1,6 +1,6 @@
 # Windows control tools
 
-> **UDB 0.12.0 documentation review (2026-11-13):** Current source targets UDB 0.12.0; installed Windows releases and deployed Cloudflare services must be verified independently. See [version/status](current-version.md).
+> **0.17 source reference.** Verify the installed build, actual tool schemas, permissions and deployed services independently. [current source and release status](current-version.md).
 
 The public catalog is generated from registered schemas and handlers; run
 `udb tools` to obtain the actual count for your installed build. Two

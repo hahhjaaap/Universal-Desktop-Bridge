@@ -1,6 +1,6 @@
 # Optional strict validation of legacy read grants
 
-> **UDB 0.12.0 docs review (2026-11-13):** **Opt-in/staging evidence.** Code, tests and staging results do not imply production access, current grants or end-to-end ChatGPT connectivity. See [version/status](current-version.md).
+> **Operator-only / opt-in reference.** Historical staging settings and results are not current deployment evidence. Reconfirm the exact environment and owner approval before actions. [current source and release status](current-version.md).
 
 **Status:** Source-level staging migration feature; disabled by default.
 This does not create users, enroll a Windows device or change any running

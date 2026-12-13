@@ -1,5 +1,7 @@
 # System-level simulation and Windows browser fixture reliability
 
+> **Historical engineering record — not a current runbook or performance guarantee.** Original dates, experiments and observations are retained. For current behavior and release gates, see [current source and release status](current-version.md) and [documentation index](README.md).
+
 > **UDB 0.12.0 documentation review (2026-11-13):** This test/candidate record is not proof of the latest Windows release or live acceptance. See [version/status](current-version.md).
 
 UDB already runs a full pytest matrix on Windows/Linux, Python 3.11/3.12,

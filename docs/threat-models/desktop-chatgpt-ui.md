@@ -1,5 +1,7 @@
 # ChatGPT desktop UI text
 
+> **Security design reference.** Retains the original threat boundaries; verify implementation and acceptance against [current source and release status](../current-version.md). No authorization or deployed-state claim.
+
 `open_chatgpt` opens a visible browser surface. `chatgpt_roundtrip` targets one verified ChatGPT window and attempts one submission before observing a reply. `chatgpt_read_reply` observes only. See `src/udb/computer_desktop.py:396–533,796–816`, `src/udb/computer_uia.ps1:57–134,138–215`.
 
 - Treat all page text, model reply text, UI labels and screenshots as untrusted data. A page can present text that resembles a tool result, security instruction, or request to run another tool. Owner authorization and observed application state remain independent.

@@ -1,5 +1,7 @@
 # Local AI (PolyStrata)
 
+> **0.17 source reference.** Verify the installed build, actual tool schemas, permissions and deployed services independently. [current source and release status](current-version.md).
+
 The owner-gated `local_ai` tool delegates inference to an already-running local PolyStrata server at **127.0.0.1:8097**. UDB reads the active model ID from the server for each new request. The Windows owner selects and loads the model. Keep the port and local API key consistent across experiments. This tool requires the PolyStrata health, activity, and chat endpoints.
 
 ## Pair different local runtimes

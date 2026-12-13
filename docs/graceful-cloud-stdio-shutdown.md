@@ -1,5 +1,7 @@
 # Graceful Cloud LocalProxy shutdown (onefile extraction hygiene)
 
+> **Historical engineering record — not a current runbook or performance guarantee.** Original dates, experiments and observations are retained. For current behavior and release gates, see [current source and release status](current-version.md) and [documentation index](README.md).
+
 ## Evidence
 
 The owner's frozen Windows UDB v0.13.0 currently uses **onefile**

@@ -1,5 +1,7 @@
 # Fused browser action and post-observation (PR #230)
 
+> **Security design reference.** Retains the original threat boundaries; verify implementation and acceptance against [current source and release status](../current-version.md). No authorization or deployed-state claim.
+
 The owned browser combines an action with one bounded post-action snapshot or read. The request binds an owner-managed session and tab. CDP operates on the owned browser and never grants native desktop access (`src/udb/host_service.py:404–442`).
 
 | Question | Evidence and risk |

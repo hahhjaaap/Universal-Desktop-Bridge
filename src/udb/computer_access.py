@@ -1,4 +1,4 @@
-"""Optional current-user computer access, issued only from an attended local console.
+"""Optional current-user computer access, issued only after attended local confirmation.
 
 No MCP tool exposes the setter. Broad command execution is NOT a sandbox and
 cannot preserve a promise that arbitrary commands cannot access protected data.
@@ -163,8 +163,6 @@ def enable_local(
             "Computer access requires an attended Windows terminal, never redirected input or an MCP request."
         )
     renewing = load(agent) is not None
-    import win32crypt
-
     outgoing.write(
         ("Renew" if renewing else "Enable")
         + " UDB computer access for this Windows account?\n"
@@ -181,6 +179,15 @@ def enable_local(
             if renewing
             else "Computer access was not enabled."
         )
+    return _issue(agent, ttl_seconds)
+
+
+def _issue(agent, ttl_seconds):
+    """Write the same expiring, user-bound receipt for either local confirmation."""
+    import win32crypt
+
+    if type(ttl_seconds) is not int or not 0 < ttl_seconds <= MAX_TTL_SECONDS:
+        raise PolicyError("Computer access duration must be 1 to 86400 seconds.")
     issued = time.time()
     record = dict(
         policy=1,

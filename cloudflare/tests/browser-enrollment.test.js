@@ -879,3 +879,59 @@ test("status catalog overlap is disabled by default to protect 8 GiB clients", a
   const blocks = (await response.json()).result.content;
   assert.equal(JSON.parse(blocks.at(-1).text).tools_listed, 44);
 });
+
+test("self-service requires explicit, unpinned Fleet policy and separate Access audiences", async () => {
+  const f = fixture();
+  const available = async () => (await (await f.route("/v1/setup")).json()).browser_enrollment;
+  delete f.env.UDB_ENROLLMENT_OWNER_SUBJECTS;
+  assert.equal(await available(), false);
+  f.env.UDB_FLEET_SELF_SERVICE = "true";
+  assert.equal(await available(), false);
+  f.env.UDB_ENABLE_ACCOUNT_FLEET = "true";
+  f.env.UDB_ENABLE_LOCAL_TOOL_SYNC = "true";
+  assert.equal(await available(), true);
+  for (const [name, value] of Object.entries({
+    UDB_ENROLLMENT_OWNER_SUBJECTS: JSON.stringify([TEAM + "#" + OWNER]),
+    UDB_FLEET_REQUIRE_REQUEST_PIN: "true", UDB_FLEET_ALLOWED_REQUEST_ID: "a".repeat(32),
+    UDB_ENROLLMENT_ACCESS_AUD: MCP, UDB_TENANT_POLICY: "legacy", UDB_ADMIN_KEY: "",
+    UDB_ACCESS_TEAM_DOMAIN: undefined, UDB_ENABLE_LOCAL_TOOL_SYNC: "false",
+  })) {
+    const old = f.env[name];
+    f.env[name] = value;
+    assert.equal(await available(), false, name);
+    f.env[name] = old;
+  }
+});
+
+test("self-service isolates two accounts at one endpoint and binds explicit approvals", async () => {
+  const f = fixture();
+  delete f.env.UDB_ENROLLMENT_OWNER_SUBJECTS;
+  Object.assign(f.env, { UDB_FLEET_SELF_SERVICE: "true", UDB_ENABLE_ACCOUNT_FLEET: "true",
+    UDB_ENABLE_LOCAL_TOOL_SYNC: "true" });
+  const first = await begin(f), second = await begin(f), third = await begin(f);
+  const other = await jwt(APP, OTHER);
+  assert.equal((await review(f, first, await jwt(MCP))).response.status, 403);
+  const path = first.path + "/approval?code=" + hash(first.proof).slice(0, 10).toUpperCase();
+  const response = await f.route(path, "GET", undefined, {
+    "Cf-Access-Jwt-Assertion": await jwt(), "Accept-Language": "vi-VN, en;q=0.5" });
+  const html = await response.text();
+  assert.match(html, /Duyệt thiết bị UDB/);
+  assert.ok(!html.includes(first.token) && !html.includes(ADMIN));
+  const csrf = /name=csrf value='([a-f0-9]{64})'/.exec(html)[1];
+  assert.equal((await review(f, first, other)).response.status, 403);
+  assert.equal((await decide(f, first, csrf, "approve", other)).status, 403);
+  assert.equal((await (await status(f, first)).json()).state, "pending");
+  assert.equal((await decide(f, first, csrf)).status, 200);
+  assert.equal((await approve(f, second)).status, 200);
+  const reviewed = await review(f, third, other);
+  assert.equal((await decide(f, third, reviewed.csrf, "approve", other)).status, 200);
+  async function list(user_uuid) {
+    const res = await worker.fetch(new Request(ROOT + "/v1/account/mcp", {
+      method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1,
+        method: "tools/call", params: { name: "list_devices", arguments: {} } }),
+    }), f.env, { access: { aud: MCP, getIdentity: async () => ({ user_uuid }) } });
+    return (await res.json()).result.structuredContent.devices.map(d => d.device_id).sort();
+  }
+  assert.deepEqual(await list(OWNER), [first.id, second.id].sort());
+  assert.deepEqual(await list(OTHER), [third.id]);
+});

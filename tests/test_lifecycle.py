@@ -498,3 +498,31 @@ def test_updater_refuses_to_stop_its_own_ancestor(tmp_path, monkeypatch):
         ProcessCatalog, "_windows", lambda _: [{"pid": 101, "parent_pid": 2}]
     )
     maintenance.require_external_updater(tmp_path)
+
+
+def test_gui_logon_can_be_rolled_back_without_replacing_existing_startup(
+    tmp_path, monkeypatch
+):
+    settings = Settings(tmp_path / "home", tmp_path / "work")
+    registry = Registry()
+    monkeypatch.setattr(autostart, "startup_command", lambda _: "safe-test-command")
+    autostart.set_gui_startup(settings, True, registry)
+    assert autostart.status(settings, registry)["gui_enabled"]
+    text = autostart.script_path(settings).read_text(encoding="utf-8-sig")
+    assert "'gui'" in text and "'--disable-terminal'" in text
+    assert "cloud-agent" not in text and "--access" not in text
+    autostart.set_gui_startup(settings, False, registry)
+    assert not registry.values and not autostart.script_path(settings).exists()
+    onboarding.save_mode(settings, "offline")
+    autostart.run(settings, "enable", backend=registry)
+    previous = autostart.script_path(settings).read_bytes()
+    with pytest.raises(CommandError):
+        autostart.set_gui_startup(settings, True, registry)
+    assert autostart.script_path(settings).read_bytes() == previous
+
+
+def test_agent_refusal_reports_setup_needed_without_retry(controller):
+    controller.children["cloud"] = SimpleNamespace(poll=lambda: 2)
+    result = controller.status()
+    assert result["cloud_start_refused"]
+    assert not result["cloud_running"]

@@ -19,11 +19,12 @@ const ID = /^[a-f0-9]{32}$/;
 const label = s => typeof s === "string" && /^[A-Za-z0-9 _.-]{1,48}$/.test(s);
 const escape = s => String(s).replace(/[&<>"']/g, c =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-function page(body, status = 200) {
-  return new Response("<!doctype html><html lang=en><meta charset=utf-8>" +
-    "<meta name=viewport content='width=device-width,initial-scale=1'><title>UDB device approval</title>" +
+function page(body, status = 200, vi = false) {
+  const title = vi ? "Duyệt thiết bị UDB" : "UDB device approval";
+  return new Response("<!doctype html><html lang=" + (vi ? "vi" : "en") + "><meta charset=utf-8>" +
+    "<meta name=viewport content='width=device-width,initial-scale=1'><title>" + title + "</title>" +
     "<style>body{font:18px system-ui;max-width:42rem;margin:4rem auto;padding:1rem}button{padding:.7rem}code{overflow-wrap:anywhere}</style>" +
-    "<h1>UDB device approval</h1>" + body + "</html>", { status, headers: {
+    "<h1>" + title + "</h1>" + body + "</html>", { status, headers: {
     "content-type": "text/html; charset=utf-8", "cache-control": "no-store",
     "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
     // no-referrer makes native form POSTs send Origin: null. Keep same-origin
@@ -81,6 +82,8 @@ export async function routeBrowserEnrollment(request, env, forward, fetchImpl = 
   try {
     if (approval) {
       if (!["GET", "POST"].includes(request.method)) return fail(405, "method_not_allowed");
+      const vi = /^vi(?:[-,;]|$)/i.test(request.headers.get("Accept-Language") || "");
+      const t = (en, vn) => vi ? vn : en;
       let owner;
       try { owner = await authorizeEnrollmentOwner(request, env, fetchImpl, access); }
       catch (error) {
@@ -93,6 +96,8 @@ export async function routeBrowserEnrollment(request, env, forward, fetchImpl = 
         console.warn(JSON.stringify({ event: "udb_owner_auth_denied", reason,
           runtime_present: Boolean(access), assertion_present: request.headers.has("Cf-Access-Jwt-Assertion") }));
         const unavailable = reason === "owner_keys_unavailable";
+        if (vi) return page("<p>Không thể xác minh tài khoản. Đăng nhập lại qua Cloudflare Access hoặc liên hệ chủ dịch vụ.</p><code>" +
+          reason + "</code>", unavailable ? 503 : 403, true);
         return page("<p>" + (unavailable ?
           "Cloudflare Access identity verification is temporarily unavailable. Your approval has not been changed; retry later." :
           "Owner authentication could not be verified. Sign in through the configured Cloudflare Access application.") +
@@ -104,19 +109,24 @@ export async function routeBrowserEnrollment(request, env, forward, fetchImpl = 
         if (!/^[A-F0-9]{10}$/.test(code || "")) return fail(400, "invalid_code");
         const r = await forward(stub(env), new Request("https://internal/enroll-v2/review/" + approval[1], {
           method: "POST", body: JSON.stringify({ owner, code }) }));
-        if (!r.ok) return page("<p>This request expired, was handled, or does not match the device.</p>", r.status);
+        if (!r.ok) return page(t("<p>This request expired, was handled, or does not match the device.</p>",
+          "<p>Yêu cầu đã hết hạn, đã xử lý hoặc không khớp. Hãy quay lại UDB.</p>"), r.status, vi);
         const b = await r.json();
-        return page("<p>Approve only the Windows device in front of you.</p><p>Device: <b>" +
-          escape(b.name) + "</b><br>ID: <code>" + escape(b.device_id) +
-          "</code><br>Fingerprint: <code>" + escape(code) + "</code></p>" +
+        return page("<p>" + t("Approve only the Windows device in front of you. Match the code in UDB.",
+          "Chỉ duyệt máy Windows trước mặt bạn. Đối chiếu mã trong UDB.") +
+          "</p><p>" + t("Device", "Thiết bị") + ": <b>" + escape(b.name) +
+          "</b><br>ID: <code>" + escape(b.device_id) + "</code><br>" +
+          t("Fingerprint", "Mã xác nhận") + ": <code>" + escape(code) + "</code></p>" +
           "<form method=post><input type=hidden name=csrf value='" + escape(b.csrf) +
-          "'><label><input type=checkbox name=status_only value=yes required> Allow this signed-in owner to read bridge status through MCP. " +
-          "This grants no Windows file, terminal or desktop access." +
+          "'><label><input type=checkbox name=status_only value=yes required> " +
+          t("Allow this signed-in owner to read bridge status through MCP. This grants no Windows file, terminal or desktop access.",
+            "Cho phép tài khoản đang đăng nhập đọc trạng thái UDB qua MCP. Không cấp quyền tệp, dòng lệnh hoặc màn hình Windows.") +
           (env.UDB_ENABLE_LOCAL_TOOL_SYNC === "true" ?
-            " The full tool catalog is visible; execution uses permissions you separately approve on this Windows device." : "") +
-          "</label><p>" +
-          "<button name=action value=approve>Approve device</button> " +
-          "<button name=action value=reject formnovalidate>Reject</button></p></form>");
+            t(" The full tool catalog is visible; execution uses permissions you separately approve on this Windows device.",
+              " Danh sách công cụ được hiển thị. Việc thực thi cần quyền được duyệt riêng trên máy này.") : "") +
+          "</label><p><button name=action value=approve>" + t("Approve device", "Duyệt máy") +
+          "</button> <button name=action value=reject formnovalidate>" + t("Reject", "Từ chối") +
+          "</button></p></form>", 200, vi);
       }
       if (request.headers.get("Origin") !== url.origin ||
           !["same-origin", "none", null].includes(request.headers.get("Sec-Fetch-Site")))
@@ -126,8 +136,11 @@ export async function routeBrowserEnrollment(request, env, forward, fetchImpl = 
           (b.action === "approve" && b.status_only !== "yes")) return fail(400, "invalid_consent");
       const r = await forward(stub(env), new Request("https://internal/enroll-v2/decision/" + approval[1], {
         method: "POST", body: JSON.stringify({ ...b, owner }) }));
+      if (vi) return page(r.ok ?
+        "<p>Đã lưu. Quay lại UDB để tiếp tục. ChatGPT OAuth cần được duyệt riêng.</p>" :
+        "<p>Chưa xác nhận được. Trở lại UDB và chọn Tiếp tục.</p>", r.status, true);
       return page(r.ok ? "<p>Decision saved. Return to Windows and keep UDB setup open. ChatGPT OAuth remains a separate approval.</p>" :
-        "<p>The decision could not be confirmed. Return to Windows and run udb setup to resume safely.</p>", r.status);
+        "<p>The decision could not be confirmed. Return to Windows and resume setup in UDB.</p>", r.status);
     }
     if (request.headers.has("Origin")) return fail(403, "browser_origin_not_supported");
     if (begin) {
@@ -261,6 +274,8 @@ export async function handleBrowserEnrollment(request, ctx, env) {
     if (m[1] === "review") {
       if (!fixedEqual(r.secretHash.slice(0, 10).toUpperCase(), b.code || ""))
         return { status: 403 };
+      if (env.UDB_FLEET_SELF_SERVICE === "true" && r.csrf?.expires > now &&
+          r.csrf.owner !== b.owner) return { status: 403 };
       const csrf = crypto.randomUUID().replaceAll("-", "") + crypto.randomUUID().replaceAll("-", "");
       r.csrf = { hash: await digest(csrf), owner: b.owner, expires: now + 120000 };
       await txn.put("setup_enrollments", records);

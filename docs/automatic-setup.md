@@ -1,6 +1,12 @@
 # Automatic private Windows setup
 
-Run this once from an attended PowerShell console:
+Open UDB from Start or double-click the standalone EXE. Choose **Connect**.
+Use **ChatGPT setup** to resume. The wizard uses English or Vietnamese.
+**Finish** saves the displayed reconnect preference for this pairing. Windows
+sign-in startup is optional and off by default. Turning off Cloud Agent also
+turns off automatic reconnect. Other startup entries are preserved.
+
+The existing attended console alternative is
 
 ~~~powershell
 udb setup
@@ -16,13 +22,13 @@ URL in PowerShell. Existing advanced pairing/connect commands remain supported.
    match is not a publisher signature. Source and unmanaged builds report their
    integrity limitations.
 2. A fresh device opens a Cloudflare Access protected approval page. Compare its
-   device ID and fingerprint with PowerShell, then approve or reject. Approval
+   fingerprint with UDB, then approve or reject. Approval
    explicitly permits this owner to read only bridge status through MCP. It
    grants no Windows terminal, desktop, project or file permission.
 3. UDB stores the device token in Windows Credential Manager, reuses or starts
    its local support process and Cloud Agent, and offers Windows sign-in startup
    once. Declining is remembered. Existing startup configuration is preserved.
-4. A handoff page offers **Copy MCP URL** and **Open ChatGPT Plugins**. Add a custom
+4. Choose **Copy MCP address** and **Open ChatGPT** for a first connection. Add a custom
    MCP server once, paste that URL in ChatGPT, and personally approve OAuth.
    If account Fleet is enabled, this is the shared `/v1/account/mcp` URL; use
    that same URL for every linked Windows device. Otherwise it is the device URL.
@@ -55,9 +61,23 @@ original status-only behavior. Explicit legacy grants, tenant policies and the
 strict issuer-sub pilot remain authoritative and are never widened.
 The existing relay-wide `UDB_ENABLE_OWNER_TOOLS` and
 `UDB_ENABLE_COMPANION_TOOLS` switches still gate their respective executions;
-full discovery does not bypass either opt-out. `udb mcp-config` intentionally
-continues to print the legacy per-device URL; in Fleet mode, use the shared
-account URL printed by `udb setup`.
+full discovery does not bypass either opt-out. After setup verifies a Fleet
+link, `udb mcp-config` uses the same account URL. Older pairings retain their
+device URL until verified.
+
+For optional self-service, the operator must first restrict the separate
+browser approval and MCP Access applications to the intended users in the
+same team. With Fleet enabled, `UDB_FLEET_SELF_SERVICE=true` admits verified
+Access UUIDs through the approval policy. It refuses a configured
+`UDB_ENROLLMENT_OWNER_SUBJECTS`, a pinned canary or a shared audience.
+Leave it unset for the existing owner allowlist. The private enrollment
+key stays on the Worker. No per-user Worker configuration is required.
+
+[Directory submission](https://developers.openai.com/apps-sdk/deploy/submission/)
+requires a verified publisher, a verified public domain, OAuth settings, a
+privacy policy, reviewer access and platform review. Until approved, use
+[custom MCP setup](https://developers.openai.com/apps-sdk/deploy/connect-chatgpt/)
+where available. The user approves OAuth in ChatGPT.
 
 Only the immutable enrolled owner can discover this device's full catalog.
 Catalog names and schemas come from the actual Windows backend and are filtered
@@ -77,8 +97,10 @@ cached or persisted as an execution grant.
 | Attended current-user computer grant with files/execute/desktop capabilities | Computer and companion operations; their existing Windows scope, terminal enablement, project, consent and resource checks still apply |
 | Separately approved background access | Background browser/workspace tools; their own Windows checks still apply |
 
-To approve broad computer access locally, run `udb --access computer` and review
-the attended `ALLOW COMPUTER` prompt. Revoke with `udb revoke-access`. A local
+For optional broad access, choose **Windows permissions** and type
+`ALLOW COMPUTER` in the foreground dialog. The eight-hour grant can be
+revoked there. The attended `udb --access computer` and `udb revoke-access`
+commands remain available. A local
 grant or revocation takes effect on the next call without editing Cloudflare
 secrets or re-enrolling. Broad computer consent does not enable background
 browser access. No MCP tool can set these permissions.

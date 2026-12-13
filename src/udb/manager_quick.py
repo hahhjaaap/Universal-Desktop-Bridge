@@ -126,9 +126,12 @@ class QuickControls(QDialog):
             "Đóng bảng này để trở về cửa sổ UDB.", "Fine", True
         )
         lay.addWidget(self.visibility_hint)
+        self.setup_button = MotionButton("ChatGPT setup", "settings")
+        self.setup_button.setToolTip("Thiết lập kết nối ChatGPT")
+        self.setup_button.clicked.connect(owner.cloud_pair)
         self.expand_button = MotionButton("Mở UDB đầy đủ", "external")
         self.expand_button.clicked.connect(lambda: self.show_manager(5))
-        lay.addWidget(self.expand_button)
+        lay.addLayout(row(self.setup_button, self.expand_button))
         self.sync()
         available = self.screen().availableGeometry()
         self.resize(min(480, available.width() - 24), min(670, available.height() - 48))
@@ -191,6 +194,7 @@ class QuickControls(QDialog):
         self.connect_button.setText(owner.connect_button.text())
         self.connect_button.setEnabled(owner.connect_button.isEnabled())
         self.settings_button.setEnabled(not owner.busy)
+        self.setup_button.setEnabled(not owner.busy)
         text, tone = owner.desktop_state_pill._status
         self.control_state.set_status(
             "Trạng thái chưa cập nhật" if status_error else text,

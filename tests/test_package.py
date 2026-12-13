@@ -387,6 +387,38 @@ def test_venv_base_interpreter_requires_live_headless_identity(tmp_path, monkeyp
     )
 
 
+def test_logon_recognizes_resolved_venv_image_only_with_live_identity(
+    tmp_path, monkeypatch
+):
+    from udb import owner_command
+
+    base = tmp_path / "python-3.12" / "python.exe"
+    actual = tmp_path / "python-3.12.16" / "python.exe"
+    monkeypatch.setattr(sys, "_base_executable", str(base), raising=False)
+    realpath = os.path.realpath
+    monkeypatch.setattr(
+        os.path,
+        "realpath",
+        lambda path, **kwargs: (
+            str(actual) if path == str(base) else realpath(path, **kwargs)
+        ),
+    )
+    (tmp_path / "state").mkdir()
+    (tmp_path / "state/manager.lock").write_text(str(os.getpid()) + "\n")
+
+    def running(image):
+        return owner_command.manager_running(
+            tmp_path, Path(sys.executable), image=lambda pid: str(image)
+        )
+
+    assert not running(actual)
+    monkeypatch.setattr(
+        owner_command, "headless_state", lambda home: {"pid": os.getpid()}
+    )
+    assert running(actual)
+    assert not running(tmp_path / "other" / "python.exe")
+
+
 def test_build_finds_checkout_when_cli_was_installed_noneditable(monkeypatch):
     from udb import build
 

@@ -564,7 +564,11 @@ class ManagerRefreshMixin:
             pill.set_status("Cloudflare: " + state, tone)
             pill.setToolTip("Gọi bridge_status trong ChatGPT để xác minh.")
         if not self.busy:
-            self.status_label.setText("●  Cloud Agent " + state.lower())
+            self.status_label.setText(
+                "Check setup · Kiểm tra kết nối"
+                if status.get("cloud_start_refused") and not running
+                else "●  Cloud Agent " + state.lower()
+            )
         theme = current_theme()
         self.status_label.setStyleSheet(
             "color:"
@@ -583,7 +587,9 @@ class ManagerRefreshMixin:
         self.live_button.setEnabled(paired)
         self.cloud_session_status.setText("Cloud Agent " + state.lower())
         self.connection_hint.setText(
-            "Cloudflare MCP · xác minh bằng bridge_status trong ChatGPT."
+            "Check pairing or another running agent in ChatGPT setup. Kiểm tra ghép nối hoặc phiên đang chạy trong Thiết lập."
+            if status.get("cloud_start_refused") and not running
+            else "Cloudflare MCP · xác minh bằng bridge_status trong ChatGPT."
         )
         self.detail_status.setText("Cloudflare: " + state)
         # Keep the non-security-critical restart hint off the 1.5s hot path.

@@ -544,14 +544,17 @@ class MainWindow(ManagerHostMixin, ManagerRefreshMixin, QMainWindow):
             row(label("Quyền Windows toàn diện", "H2"), None, self.computer_grant_pill)
         )
         self.computer_grant_detail = label(
-            "Đang kiểm tra quyền chủ máy. Không thể cấp quyền tại trang này.",
+            "Đang kiểm tra quyền chủ máy.",
             "Muted",
             True,
         )
         cl.addWidget(self.computer_grant_detail)
+        review = MotionButton("Windows permissions · Quyền Windows", "settings")
+        review.clicked.connect(self.review_permissions)
+        cl.addWidget(review)
         cl.addWidget(
             label(
-                "Chỉ chủ máy có thể cấp hoặc thu hồi qua terminal Windows cục bộ. "
+                "Chỉ chủ máy có thể cấp hoặc thu hồi cục bộ. "
                 "Quyền toàn diện không chạy trong Sandbox.",
                 "Fine",
                 True,
@@ -702,19 +705,22 @@ class MainWindow(ManagerHostMixin, ManagerRefreshMixin, QMainWindow):
         cloud_layout = QVBoxLayout(cloud_panel)
         cloud_layout.setContentsMargins(23, 20, 23, 20)
         cloud_layout.setSpacing(12)
-        cloud_layout.addWidget(
-            label("Cloudflare · Ghép nối thiết bị (thử nghiệm)", "H2")
-        )
+        cloud_layout.addWidget(label("Cloudflare · Kết nối ChatGPT", "H2"))
         cloud_layout.addWidget(
             label(
-                "Chỉ dùng với mã mời được chủ hệ thống cấp. Mã hết hạn sau 10 phút. "
+                "Thiết lập bằng trình duyệt hoặc dùng mã mời nếu đã có. "
                 "Ghép nối không cấp quyền điều khiển Windows và không tự cài plugin ChatGPT.",
                 "Muted",
                 True,
             )
         )
         self.cloud_pair_button = MotionButton("Nhập mã mời Cloud", "settings")
-        self.cloud_pair_button.clicked.connect(self.cloud_pair)
+        self.cloud_pair_button.clicked.connect(self.invite_pair)
+        wizard = MotionButton(
+            "Connect to ChatGPT · Thiết lập kết nối", "settings", "primary"
+        )
+        wizard.clicked.connect(self.cloud_pair)
+        cloud_layout.addWidget(wizard)
         self.cloud_session_button = MotionButton("Bật Cloud Agent", "power")
         self.cloud_session_button.clicked.connect(self.toggle_cloud)
         cloud_layout.addLayout(
@@ -1026,7 +1032,9 @@ class MainWindow(ManagerHostMixin, ManagerRefreshMixin, QMainWindow):
         if self.busy:
             return
         if self.controller.alive("cloud"):
-            self.run_background(lambda: self.controller.stop_process("cloud"))
+            from .setup_gui import disconnect
+
+            self.run_background(lambda: disconnect(self.controller))
             return
         answer = QMessageBox.question(
             self,
@@ -1068,7 +1076,22 @@ class MainWindow(ManagerHostMixin, ManagerRefreshMixin, QMainWindow):
 
         self.run_background(lambda: paired_report(Path(self.agent.home)), done=show)
 
+    def review_permissions(self):
+        from .setup_gui import permissions
+
+        permissions(self.agent, self, vi=True)
+        self.refresh()
+
     def cloud_pair(self):
+        from .setup_gui import SetupDialog
+
+        if not self.busy:
+            dialog = SetupDialog(self.agent, self.controller, self)
+            dialog.exec()
+            dialog.deleteLater()
+            self.refresh()
+
+    def invite_pair(self):
         if self.busy:
             return
         relay, ok = QInputDialog.getText(
@@ -1549,13 +1572,16 @@ def run(home: Path, start_cloud=False, screenshot=None):
         from .headless import manager_status
 
         headless = manager_status(agent.state)["mode"] == "headless"
-        QMessageBox.information(
-            None,
-            "Bridge đang mở",
-            "UDB đang chạy ẩn, không có cửa sổ hoặc biểu tượng khay. Để chuyển sang GUI, dùng udb stop rồi udb gui. Dừng tác nhân sẽ đóng các phiên UDB đang chạy."
-            if headless
-            else "Ứng dụng đã được mở. Kiểm tra biểu tượng UDB ở khay hệ thống hoặc thanh tác vụ Windows.",
-        )
+        if headless and not screenshot:
+            from .setup_gui import SetupDialog
+
+            SetupDialog(agent).exec()
+        else:
+            QMessageBox.information(
+                None,
+                "UDB",
+                "UDB is open in the system tray. UDB đang mở ở khay hệ thống.",
+            )
         return
     controller = DesktopController(home)
     settings = controller.settings()
@@ -1574,6 +1600,29 @@ def run(home: Path, start_cloud=False, screenshot=None):
         window.show()
     if start_cloud:
         QTimer.singleShot(350, window.toggle_connection)
+    elif not screenshot:
+        from .config import effective
+        from .setup_gui import startup_action
+
+        try:
+            action = startup_action(home)
+        except Exception:
+            action = "resume"
+        if action == "reconnect":
+
+            def reconnect():
+                try:
+                    controller.start_cloud(
+                        safe_settings=effective(home), reconnect=True
+                    )
+                except Exception:
+                    raise ValueError(
+                        "Check the saved device credential in Setup. Kiểm tra thông tin thiết bị trong Thiết lập."
+                    ) from None
+
+            window.run_background(reconnect)
+        elif action:
+            QTimer.singleShot(0, window.cloud_pair)
     if screenshot:
         dest = Path(screenshot)
 

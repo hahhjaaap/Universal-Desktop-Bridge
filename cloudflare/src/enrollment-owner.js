@@ -1,5 +1,6 @@
 // Separate Access application and immutable issuer/sub allowlist for approvals.
 import { accessConfig, verifiedAccessIdentity } from "./access.js";
+import { fleetEnabled } from "./fleet-policy.js";
 import { AuthError } from "./oauth.js";
 
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
@@ -11,6 +12,14 @@ export function ownerEnrollmentConfig(env) {
   if (env.UDB_ENABLE_BROWSER_ENROLLMENT !== "true") return null;
   const config = accessConfig({ ...env, UDB_ACCESS_AUD: env.UDB_ENROLLMENT_ACCESS_AUD });
   const raw = env.UDB_ENROLLMENT_OWNER_SUBJECTS;
+  // Explicit Fleet opt-in only. The separate Access application's admission
+  // policy replaces per-user provisioning, never the identity or consent checks.
+  if (env.UDB_FLEET_SELF_SERVICE === "true") {
+    if (!config?.team || !fleetEnabled(env) || config.aud === env.UDB_ACCESS_AUD ||
+        raw !== undefined || env.UDB_FLEET_REQUIRE_REQUEST_PIN === "true" ||
+        env.UDB_FLEET_ALLOWED_REQUEST_ID !== undefined) return null;
+    return { ...config, selfService: true };
+  }
   if (!config?.team || typeof raw !== "string" || raw.length > 8192) return null;
   try {
     const owners = JSON.parse(raw);
@@ -51,6 +60,6 @@ export async function authorizeEnrollmentOwner(request, env, fetchImpl = fetch, 
   }
   const subject = stableAccessSubject(identity, config.team);
   if (!subject) throw new AuthError("owner_identity_missing");
-  if (!config.owners.includes(subject.toLowerCase())) throw new AuthError("owner_not_allowed");
+  if (!config.selfService && !config.owners.includes(subject.toLowerCase())) throw new AuthError("owner_not_allowed");
   return subject;
 }

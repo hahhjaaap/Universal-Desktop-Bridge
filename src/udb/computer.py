@@ -7,7 +7,6 @@ from .concurrency import MAX_CONCURRENT
 from .core import PolicyError
 from .resources import (
     require_capacity,
-    require_desktop_capacity,
     require_light_capacity,
 )
 
@@ -94,14 +93,12 @@ class Computer:
         if mode == "process" and args.get("action") == "stop":
             return self.jobs.process("stop", args.get("job_id", ""))
         grant = access.require(self.agent)
-        if mode == "desktop" and args.get("action") == "control_status":
-            from .desktop_control import InputControl
+        if mode == "desktop":
+            if self.desktop is None:
+                from .desktop_control import DesktopSession
 
-            return (
-                self.desktop.control.status()
-                if self.desktop
-                else InputControl(self.agent).status()
-            )
+                self.desktop = DesktopSession(self.agent)
+            return self.desktop.dispatch(grant, args, resource)
         if mode == "local_audio":
             if args.get("action") == "generate":
                 require_capacity(resource, 128)
@@ -138,9 +135,7 @@ class Computer:
                 args.get("offset", 0),
                 args.get("limit", 30),
             )
-        if mode == "desktop":
-            require_desktop_capacity(resource, args.get("action"))
-        elif mode == "files":
+        if mode == "files":
             require_light_capacity(resource)
         else:
             require_capacity(resource, 256 if mode == "execute" else 128)
@@ -156,17 +151,6 @@ class Computer:
             # CWD is checked against explicit protected roots as well as NTFS.
             self.files.path(args.get("cwd", ""))
             return self.jobs.start(grant=grant, **args)
-        if mode == "desktop":
-            if self.desktop is None:
-                from .computer_desktop import Desktop
-                from .desktop_control import InputControl
-
-                self.desktop = Desktop(
-                    guard=lambda: access.require(self.agent) == self.desktop_grant,
-                    control=InputControl(self.agent),
-                )
-            self.desktop_grant = grant
-            return self.desktop.dispatch(**args)
         raise PolicyError("Unknown computer operation")
 
     def close(self):

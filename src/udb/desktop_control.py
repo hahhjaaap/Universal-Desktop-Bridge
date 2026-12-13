@@ -58,6 +58,10 @@ def browser_handoff(agent):
         return True
 
 
+class LastInput(ctypes.Structure):
+    _fields_ = [("size", w.UINT), ("tick", w.DWORD)]
+
+
 class WindowsInput:
     def __init__(self):
         self.user = ctypes.WinDLL("user32", use_last_error=True)
@@ -71,9 +75,6 @@ class WindowsInput:
         self.kernel.GetTickCount64.restype = ctypes.c_ulonglong
 
     def sample(self):
-        class LastInput(ctypes.Structure):
-            _fields_ = [("size", w.UINT), ("tick", w.DWORD)]
-
         value = LastInput(ctypes.sizeof(LastInput), 0)
         point = w.POINT()
         if not self.user.GetLastInputInfo(
@@ -141,6 +142,76 @@ class InputControl:
     def note_injected(self):
         sample = self.observer.sample()
         self.injected = (sample["tick"], sample["position"])
+
+
+class DesktopSession:
+    """One serialized owner lane. Never reuse window observations across grants."""
+
+    def __init__(self, agent):
+        self.agent = agent
+        self.engine = None
+        self.grant = None
+
+    def close(self):
+        if self.engine is not None:
+            self.engine.close()
+            self.engine = None
+
+    def dispatch(
+        self, grant, args, resource=None, *, cancelled=None, disconnected=None
+    ):
+        from . import computer_access
+        from .computer_desktop import Desktop
+        from .resources import require_desktop_capacity
+
+        if args.get("action") == "control_status":
+            if self.engine is not None and self.grant == grant:
+                return self.engine.control.status()
+            return InputControl(self.agent).status()
+        if resource is None:
+            from .host_client import status
+
+            resource = status(self.agent).get("resources", {})
+        require_desktop_capacity(resource, args.get("action"))
+        if self.engine is None or self.grant != grant:
+            self.close()
+            self.engine = Desktop(
+                guard=lambda: computer_access.require(self.agent) == grant,
+                control=InputControl(self.agent),
+            )
+            self.grant = grant
+        engine = self.engine
+        if args.get("action") != "fastpath":
+            return engine.dispatch(**args)
+
+        from .desktop_fastpath_receipts import run_once
+        from .desktop_timeline import is_timeline
+
+        args = args.copy()
+        request_id = args.pop("request_id", "")
+        steps = args.get("steps")
+        timed = is_timeline(steps)
+
+        def dispatch():
+            if not timed:
+                return engine.dispatch(**args)
+            engine.cancelled = lambda: bool(
+                (cancelled and cancelled.is_set())
+                or (disconnected and disconnected.is_set())
+            )
+            try:
+                return engine.dispatch(**args)
+            finally:
+                del engine.cancelled
+
+        return run_once(
+            self.agent.state,
+            grant,
+            request_id,
+            steps,
+            dispatch,
+            target=args.get("window_id", "") if timed else None,
+        )
 
 
 class PauseHotkey:

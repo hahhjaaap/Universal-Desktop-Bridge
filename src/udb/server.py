@@ -72,8 +72,9 @@ def token_for(agent):
 def make_server(agent: Agent, *, disconnected=None):
     # Desktop observations live with this MCP backend. File/command jobs keep
     # using the single owner worker; no grant or privilege boundary changes.
-    live_desktop = None
-    live_desktop_grant = None
+    from .desktop_control import DesktopSession
+
+    desktop = DesktopSession(agent)
     desktop_lock = threading.RLock()
     # v2 moves HTTP transport settings to run()/streamable_http_app().
     # UDB v0.12's Cloud Agent serves the MCP backend over owned local stdio.
@@ -95,62 +96,18 @@ def make_server(agent: Agent, *, disconnected=None):
     register_host_tools(mcp, agent, read, propose)
 
     def computer_call(mode, arguments=None, *, cancelled=None):
-        nonlocal live_desktop, live_desktop_grant
         from .host_client import command
 
         if mode == "desktop":
             from .computer_access import require
-            from .computer_desktop import Desktop
-            from .desktop_control import InputControl
-            from .resources import require_desktop_capacity
 
             with desktop_lock:
-                grant = require(agent)
-                if (arguments or {}).get("action") == "control_status":
-                    if live_desktop is not None and live_desktop_grant == grant:
-                        return live_desktop.control.status()
-                    return InputControl(agent).status()
-                from .host_client import status as host_status_data
-
-                resource = host_status_data(agent).get("resources", {})
-                require_desktop_capacity(resource, (arguments or {}).get("action"))
-                if live_desktop is None or grant != live_desktop_grant:
-                    if live_desktop is not None:
-                        live_desktop.close()
-                    live_desktop = Desktop(
-                        guard=lambda expected=grant: require(agent) == expected,
-                        control=InputControl(agent),
-                    )
-                    live_desktop_grant = grant
-                call_args = dict(arguments or {})
-                if call_args.get("action") == "fastpath":
-                    from .desktop_fastpath_receipts import run_once
-                    from .desktop_timeline import is_timeline
-
-                    request_id = call_args.pop("request_id", "")
-                    timed = is_timeline(call_args.get("steps"))
-
-                    def dispatch():
-                        if not timed:
-                            return live_desktop.dispatch(**call_args)
-                        live_desktop.cancelled = lambda: bool(
-                            (cancelled and cancelled.is_set())
-                            or (disconnected and disconnected.is_set())
-                        )
-                        try:
-                            return live_desktop.dispatch(**call_args)
-                        finally:
-                            del live_desktop.cancelled
-
-                    return run_once(
-                        agent.state,
-                        grant,
-                        request_id,
-                        call_args.get("steps"),
-                        dispatch,
-                        target=call_args.get("window_id", "") if timed else None,
-                    )
-                return live_desktop.dispatch(**call_args)
+                return desktop.dispatch(
+                    require(agent),
+                    arguments or {},
+                    cancelled=cancelled,
+                    disconnected=disconnected,
+                )
         return command(agent, "computer", mode=mode, arguments=arguments or {})
 
     register_computer_tools(mcp, computer_call, read)

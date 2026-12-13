@@ -1,23 +1,48 @@
-# UDB 0.16.0 Windows release notes
+# UDB 0.17.0 Windows release notes
 
-Candidate changes since v0.15.0.
+Candidate changes since the published [v0.16.0](https://github.com/hahhjaaap/Universal-Desktop-Bridge/releases/tag/v0.16.0).
 
-- **Rust native engine:** Native kernels accelerate screenshot encoding, wire serialization, hashing, source search and input preparation. Python retains permission, lifecycle and Windows integration checks.
-- **Timed desktop FastPath:** Owner-granted foreground key holds, chords, relative mouse motion and timed sequences, with an optional final observation in the same request. Durable replay protection, bounded execution and best-effort watchdog release remain in place.
-- **Capture efficiency:** Reusable GDI capture buffers and optional smaller previews reduce repeated capture allocation and transfer costs. Smaller previews trade detail for payload size. Game compatibility and physical key release require live verification.
-- **Cloud cancellation:** Authenticated, scoped cancellation of active timed requests, with backward-compatible negotiation for older agents. Cancellation delivery is not proof of physical input release.
-- **Compact execution:** The existing Windows command lane accepts short PowerShell scripts with bundled reporting, file metadata, streaming SHA-256, checked JSON replacement and resumable verified download helpers. No persistent session, new privilege or automatic replay is introduced. File hashing no longer depends on Get-FileHash module availability.
-- **Compatibility:** Retains 44 public MCP tools and existing owner permission boundaries. A new EXE and a separately verified relay deployment are required to use the new capabilities.
-
-See [desktop FastPath](host-desktop-fastpath.md) for the timed input and compact execution examples. See [Local AI](local-ai.md) for the retained local inference integration.
+- **Orbit Desktop:** A redesigned full Qt workspace opens on launch, with
+  Overview, UDB Live, Devices, Permissions and Settings. Quick controls and
+  advanced project tools remain available. English/Vietnamese, system/light/dark
+  themes, reduced motion and adaptive layouts share one controller. Failed
+  settings saves restore the last saved preferences.
+- **Windows sign-in:** Fresh packaged profiles enable full-window startup by
+  default with a disclosed opt-out. Existing and custom startup entries remain
+  preserved; the user can explicitly convert a verified UDB background entry.
+  Reconnect remains a separate preference. A running headless manager is
+  replaced only after attended confirmation and a verified graceful handoff.
+- **One-time setup and Fleet:** The bilingual wizard resumes interrupted
+  enrollment, reuses verified account/device routes and guides the owner
+  through actual OAuth consent and authenticated MCP verification. Windows
+  computer and background permissions remain separate local opt-ins. Fleet
+  and self-service onboarding require separately approved relay provisioning;
+  source support does not enable the hosted service.
+- **Native capture and game controls:** Reuse unchanged screenshot compression
+  bands, improve smaller previews and timed input, and support bounded
+  simultaneous key/mouse actions with frame/receipt checks and cancellation.
+  Rust accelerates hot paths while Python retains permission and lifecycle
+  enforcement. Local fixture measurements are not a real-game or end-to-end
+  latency guarantee.
+- **Compatibility:** Preserve the existing public MCP tool families, device
+  pairing, explicit grants, managed update/rollback and no-replay boundaries.
+  This release does not require a GUI rewrite in Rust or change the existing
+  user authorization model.
 
 ## Acceptance and publication
 
-This is a release candidate, not evidence of a published binary. Exact-revision CI, frozen executable and installer validation, provenance, real paired-device upgrade/rollback and owner-reviewed end-to-end acceptance remain required. The v0.14.0-specific waiver does not apply to this version. Local benchmarks are not evidence of ChatGPT-to-device latency or game compatibility. No live acceptance or signing status is claimed here.
+This is a release candidate, not a published binary. Exact-revision CI,
+frozen executable and installer validation, provenance, real paired-device
+upgrade/rollback, Windows sign-in and owner-reviewed end-to-end acceptance
+remain required. The v0.14.0-specific waiver does not apply. Authenticode
+signing and independent public-rollout security review remain separate.
+See the [release checklist](release-017-acceptance.md) and
+[release verification](release-security.md).
 
 ## Install and update
 
-After verified publication, use an attended Windows terminal outside active remote-control sessions:
+After verified publication, use an attended Windows terminal outside active
+remote-control sessions:
 
 ```powershell
 udb update --check
@@ -27,4 +52,6 @@ udb doctor --json
 udb status --json
 ```
 
-Verify pairing and a permitted read-only MCP call; retain the previous installation for `udb rollback`. See [release verification](release-security.md).
+Verify the installed revision, pairing, a permitted read-only MCP call and
+startup preferences. Keep the previous installation for `udb rollback`.
+See [automatic setup](automatic-setup.md) and [GUI guide](gui-user-guide.md).

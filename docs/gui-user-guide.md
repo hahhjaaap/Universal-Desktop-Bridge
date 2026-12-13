@@ -1,13 +1,41 @@
 # UDB desktop GUI — appearance, navigation and security
 
-> **UDB 0.12.0 docs review (2026-11-13):** **Current UDB 0.12.0 source guidance.** Verify the installed executable, Cloudflare Worker, OAuth and owner grants separately; source changes do not update them. See [version/status](current-version.md).
+> **UDB 0.17.0 candidate:** Orbit Desktop is the default full workspace. Verify the installed executable, relay, OAuth and owner grants separately. Source changes do not update them. See [version/status](current-version.md).
+
+## Orbit Desktop quick guide
+
+Launch UDB from Start, double-click the standalone EXE, or run `udb gui`.
+The full workspace opens first. **Overview** provides connection and local
+control; **UDB Live** shows recent sanitized activity; **Devices** manages
+the paired connection; **Permissions** shows local access boundaries;
+**Settings** controls language, appearance, motion, sign-in and reconnect.
+Use the sidebar's advanced tools for the retained project manager. Quick
+Controls remain available from the tray and workspace.
+
+Fresh packaged Windows profiles default to opening the full window at sign-in.
+Choose an opt-out in setup or Settings. Existing preferences and custom
+startup entries are preserved. If UDB is already running headless, the GUI
+asks whether to open the full window or keep running; it waits for a verified
+graceful stop before acquiring the runtime lease. An independently started
+Cloud Agent is not stopped by that handoff.
+
+Use **Connect** or **ChatGPT setup** and follow the attended wizard. A local
+Agent heartbeat is not proof of OAuth or a working ChatGPT MCP call. The
+owner must approve the actual connection and any separate computer/background
+permission. Pause, disconnect and revoke remain distinct; Windows input pause
+does not stop every background task. See [automatic setup](automatic-setup.md)
+and [compact controls](compact-controls.md).
+
+The following sections describe the retained **advanced/legacy manager**
+and its historical page labels. Those labels are not the default Orbit
+Desktop navigation. The existing owner-security boundaries still apply.
 
 Applies to the UDB v0.12.0 Cloudflare-connected source GUI. Check the
 [installed release](https://github.com/hahhjaaap/Universal-Desktop-Bridge/releases)
 separately: source on `main` does not update a previously installed EXE.
 The public OpenAI Tunnel compatibility transport was removed in v0.12.0;
 any legacy Tunnel UI references in earlier releases are historical, not a
-supported setup path. This guide does not promise an enterprise redesign.
+supported setup path. These legacy manager details remain useful when opening advanced tools.
 
 ## Start the interface
 
@@ -19,11 +47,10 @@ udb doctor
 udb gui
 ```
 
-`udb gui` opens compact controls if the system tray is available; otherwise it
-opens the full Qt manager. In compact mode, select **Mở UDB đầy đủ** to open the
-six-page manager. A separate `udb start` windowless process is not silently
-replaced; stop it explicitly before switching to the GUI, understanding that
-stopping closes owned sessions.
+In 0.17, `udb gui` opens Orbit Desktop. Its advanced tools expose the retained
+six-page manager. Quick Controls are optional. A separate windowless `udb start`
+process is never silently replaced; accept the attended handoff only after
+reviewing the impact on its owned sessions.
 
 **The desktop UI is local.** It is not a remote web control panel. Opening the
 GUI, switching a theme or collapsing the navigation never grants the AI

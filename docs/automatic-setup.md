@@ -50,7 +50,7 @@ URL in PowerShell. Existing advanced pairing/connect commands remain supported.
    selected `device_id`. Static tool discovery, an open browser, Agent online
    and device-token diagnostics are insufficient evidence.
 6. On an opted-in Fleet staging relay, the account MCP endpoint publishes the
-   versioned 40-tool catalog even when every Windows device is offline.
+   versioned, derived Fleet tool catalog even when every Windows device is offline.
    `list_devices` remains available; a call targeting an offline device returns
    an explicit offline error. Discovery does not grant execution. Each operation
    still checks the selected device's ownership, online state and current Windows

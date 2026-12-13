@@ -155,7 +155,9 @@ def test_release_workflow_requires_explicit_manual_confirmation():
     assert "confirm_unprotected_release:" in workflow
     assert "default: false" in workflow
     assert (
-        workflow.count("UDB_ALLOW_UNPROTECTED: ${{ inputs.confirm_unprotected_release }}")
+        workflow.count(
+            "UDB_ALLOW_UNPROTECTED: ${{ inputs.confirm_unprotected_release }}"
+        )
         == 2
     )
     assert "github.actor == github.repository_owner" in workflow

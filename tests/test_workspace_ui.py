@@ -250,3 +250,56 @@ def test_settings_can_convert_verified_background_startup(screen, monkeypatch):
     state.update(matches_current=False, gui_enabled=False)
     win.startup_state()
     assert not win.startup.isEnabled()
+
+
+def test_advanced_and_workspace_share_preferences_and_one_operation(
+    screen, monkeypatch
+):
+    import threading
+
+    screen.open_advanced(4)
+    panel = screen.advanced
+    assert panel.controller is screen.controller
+    writes = []
+    save = screen.controller.save_settings
+
+    def record(prefs):
+        writes.append(prefs)
+        save(prefs)
+
+    monkeypatch.setattr(screen.controller, "save_settings", record)
+    panel.theme_picker.setCurrentIndex(panel.theme_picker.findData("light"))
+    assert screen.appearance.currentData() == "light"
+    screen.preference("motion", True)
+    assert not panel.reduce_motion.isChecked()
+    assert len(writes) == 2
+    release = threading.Event()
+    results = []
+    try:
+        panel.run_background(lambda: release.wait(5), results.append)
+        assert screen.busy and panel.busy
+        screen.run_background(lambda: results.append("duplicate"))
+        screen.pause_desktop_local(True)
+        assert desktop_control.paused(screen.agent)
+    finally:
+        release.set()
+    until = time.monotonic() + 5
+    while screen.busy and time.monotonic() < until:
+        QApplication.processEvents()
+        time.sleep(0.01)
+    assert results == [True]
+    assert panel.configure_button.isEnabled() and not panel.busy
+    panel.close()
+    assert not screen.controller.closed.is_set()
+
+
+def test_overview_pending_count_matches_review_after_expiry(screen):
+    agent = screen.agent
+    with agent.connect() as db:
+        for name, created in (("old", 0), ("live", time.time())):
+            db.execute(
+                "INSERT INTO requests(id,kind,status,created) VALUES (?, 'write','pending',?)",
+                (name, created),
+            )
+    assert agent.pending_local(count_only=True) == 1
+    assert [r["id"] for r in agent.pending_local()] == ["live"]

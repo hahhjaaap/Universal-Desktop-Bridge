@@ -65,6 +65,10 @@ def vector(name, color="", size=20):
         unit = 24
         body = f'<path d="{_PATHS[name]}" fill="none" stroke="{color}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>'
     svg = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {unit} {unit}">{body}</svg>'
+    return render_svg(svg, size)
+
+
+def render_svg(svg, size):
     pix = QPixmap(size * 3, size * 3)
     pix.fill(Qt.GlobalColor.transparent)
     painter = QPainter(pix)

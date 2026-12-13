@@ -757,7 +757,12 @@ class MainWindow(ManagerHostMixin, ManagerRefreshMixin, DesktopWindow):
         self.reduce_motion.setChecked(
             self.controller.settings().get("motion", True) is False
         )
-        self.reduce_motion.toggled.connect(self.change_motion)
+        self.pickers = {"theme": self.theme_picker}
+        self.motion = self.reduce_motion
+        self.reduced_motion = True
+        self.reduce_motion.toggled.connect(
+            lambda reduced: self.preference("motion", not reduced)
+        )
         al.addWidget(self.reduce_motion)
         lay.addWidget(appearance)
         lay.addStretch()
@@ -767,59 +772,20 @@ class MainWindow(ManagerHostMixin, ManagerRefreshMixin, DesktopWindow):
         choice = self.theme_picker.itemData(index)
         if choice not in ("system", "light", "dark"):
             return
-        settings = self.controller.settings()
-        previous = normalize_preference(settings.get("theme"))
-        if choice == previous:
-            return
-        try:
-            self.controller.save_settings(
-                {
-                    "motion": settings.get("motion", True),
-                    "autoconnect": settings.get("autoconnect", False),
-                    "theme": choice,
-                }
-            )
-        except Exception:
-            self.theme_picker.blockSignals(True)
-            self.theme_picker.setCurrentIndex(self.theme_picker.findData(previous))
-            self.theme_picker.blockSignals(False)
-            QMessageBox.warning(
-                self,
-                "Không lưu được giao diện",
-                "Không thể lưu thay đổi giao diện. Cài đặt trước đó được giữ nguyên.",
-            )
-            return
-        apply_theme(QApplication.instance(), choice)
-        self.activity_signature = None
-        self._update_window_chrome()
-        self.refresh()
+        self.preference("theme", choice)
 
-    def change_motion(self, reduce_motion):
-        settings = self.controller.settings()
-        previous_motion = settings.get("motion", True) is not False
-        desired_motion = not bool(reduce_motion)
-        if desired_motion == previous_motion:
-            QApplication.instance().setProperty("motion", desired_motion)
-            return
-        try:
-            self.controller.save_settings(
-                {
-                    "motion": desired_motion,
-                    "autoconnect": settings.get("autoconnect", False),
-                    "theme": normalize_preference(settings.get("theme")),
-                }
-            )
-        except Exception:
-            self.reduce_motion.blockSignals(True)
-            self.reduce_motion.setChecked(not previous_motion)
-            self.reduce_motion.blockSignals(False)
-            QMessageBox.warning(
-                self,
-                "Không lưu được chuyển động",
-                "Cài đặt chuyển động trước đó được giữ nguyên.",
-            )
-            return
-        QApplication.instance().setProperty("motion", desired_motion)
+    def preference_error(self):
+        QMessageBox.warning(
+            self,
+            "Không lưu được giao diện",
+            "Không thể lưu thay đổi. Cài đặt trước đó được giữ nguyên.",
+        )
+
+    def sync_preference(self, key, value):
+        super().sync_preference(key, value)
+        if key == "theme":
+            self.activity_signature = None
+            self.refresh()
 
     def toggle_sidebar(self):
         self._sidebar_compact = not self._sidebar_compact

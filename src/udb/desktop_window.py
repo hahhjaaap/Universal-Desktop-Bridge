@@ -2,13 +2,13 @@
 
 import os
 
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import QSignalBlocker, QTimer
 from PySide6.QtGui import QKeySequence, QShortcut
-from PySide6.QtWidgets import QMainWindow, QMessageBox
+from PySide6.QtWidgets import QApplication, QMainWindow, QMessageBox
 
 from . import desktop_control, host_client, setup_gui
 from .manager_widgets import Worker
-from .ui_theme import current_theme
+from .ui_theme import apply_theme, current_theme, normalize_preference
 
 
 class DesktopWindow(QMainWindow):
@@ -23,6 +23,42 @@ class DesktopWindow(QMainWindow):
         self._closing = False
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.refresh)
+
+    def preference(self, key, value):
+        app = QApplication.instance()
+        prefs = self.controller.settings()
+        prefs.setdefault("motion", True)
+        prefs["theme"] = normalize_preference(prefs.get("theme"))
+        previous = prefs.get(key, app.property("udb_language"))
+        try:
+            self.controller.save_settings({**prefs, key: value})
+        except Exception:
+            self.sync_preference(key, previous)
+            self.preference_error()
+            return
+        if key == "theme":
+            apply_theme(app, value)
+        elif key == "language":
+            app.setProperty("udb_language", value)
+            QTimer.singleShot(0, self.translate)
+        else:
+            app.setProperty("motion", value)
+        owner = self.workspace or self
+        owner.sync_preference(key, value)
+        if owner.advanced:
+            owner.advanced.sync_preference(key, value)
+
+    def sync_preference(self, key, value):
+        # Preferences are applied once. Mirroring a choice must not write it back.
+        if key == "theme":
+            self._update_window_chrome()
+        if key in self.pickers:
+            picker = self.pickers[key]
+            with QSignalBlocker(picker):
+                picker.setCurrentIndex(picker.findData(value))
+        elif key == "motion":
+            with QSignalBlocker(self.motion):
+                self.motion.setChecked((value is not False) != self.reduced_motion)
 
     def shortcuts(self):
         for i in range(self.stack.count()):

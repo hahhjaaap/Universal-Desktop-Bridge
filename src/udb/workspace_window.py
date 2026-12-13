@@ -44,7 +44,7 @@ from .desktop import host_controls
 from .desktop_window import DesktopWindow
 from .manager_widgets import StatusPill, Worker
 from .onboarding import paired_cloud
-from .ui_theme import apply_theme, normalize_preference
+from .ui_theme import normalize_preference
 
 
 def _page():
@@ -410,6 +410,8 @@ class Workspace(DesktopWindow):
             lambda value: self.preference("language", value),
         )
         self.locale_picker.setAccessibleName(tr("Language", "Ngôn ngữ"))
+        self.pickers = {"theme": self.appearance, "language": self.locale_picker}
+        self.reduced_motion = False
         self.appearance.setAccessibleName(tr("Theme", "Chủ đề"))
         self.motion = Switch(
             tr("Motion", "Chuyển động"),
@@ -534,35 +536,12 @@ class Workspace(DesktopWindow):
             self.startup_state()
         self.refresh()
 
-    def preference(self, key, value):
-        prefs = self.controller.settings()
-        app = QApplication.instance()
-        previous = {
-            "theme": normalize_preference(prefs.get("theme")),
-            "language": prefs.get("language", app.property("udb_language")),
-            "motion": prefs.get("motion", app.property("motion")),
-        }[key]
-        prefs.setdefault("motion", True)
-        prefs[key] = value
-        try:
-            self.controller.save_settings(prefs)
-        except Exception:
-            if key == "motion":
-                self.motion.setChecked(previous is not False)
-            else:
-                picker = self.appearance if key == "theme" else self.locale_picker
-                picker.setCurrentIndex(picker.findData(previous))
-            self.warn()
-            return
+    def preference_error(self):
+        self.warn()
+
+    def sync_preference(self, key, value):
+        super().sync_preference(key, value)
         self.notice.hide()
-        if key == "theme":
-            apply_theme(app, value)
-            self._update_window_chrome()
-        elif key == "language":
-            app.setProperty("udb_language", value)
-            QTimer.singleShot(0, self.translate)
-        else:
-            app.setProperty("motion", value)
 
     def translate(self):
         if self._closing:

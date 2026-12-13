@@ -16,6 +16,7 @@ from .server_computer_tools import register_computer_tools
 from .server_guest_tools import register_guest_tools
 from .server_host_tools import register_host_tools
 from .server_project_tools import register_project_tools
+from .server_results import mutation
 from .windows_actions import READ_ACTIONS
 
 PORT = 17843
@@ -88,12 +89,7 @@ def make_server(agent: Agent, *, disconnected=None):
         idempotentHint=True,
         openWorldHint=False,
     )
-    propose = ToolAnnotations(
-        readOnlyHint=False,
-        destructiveHint=False,
-        idempotentHint=False,
-        openWorldHint=False,
-    )
+    propose = mutation()
 
     register_project_tools(mcp, agent, read, propose)
     register_guest_tools(mcp, agent, read, propose)

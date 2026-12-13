@@ -2,22 +2,16 @@
 
 from __future__ import annotations
 
-import json
 from typing import Literal
 
-from mcp.types import CallToolResult, ImageContent, TextContent, ToolAnnotations
+from mcp.types import CallToolResult
 from pydantic import StrictBool, StrictInt
+
+from .server_results import mutation, screenshot
 
 
 def register_computer_tools(mcp, computer_call, read):
-    @mcp.tool(
-        annotations=ToolAnnotations(
-            readOnlyHint=False,
-            destructiveHint=False,
-            idempotentHint=False,
-            openWorldHint=False,
-        )
-    )
+    @mcp.tool(annotations=mutation())
     def local_ai(
         action: Literal["models", "status", "chat", "list", "read", "cancel", "unload"],
         prompt: str = "",
@@ -41,14 +35,7 @@ def register_computer_tools(mcp, computer_call, read):
             ),
         )
 
-    @mcp.tool(
-        annotations=ToolAnnotations(
-            readOnlyHint=False,
-            destructiveHint=True,
-            idempotentHint=False,
-            openWorldHint=False,
-        )
-    )
+    @mcp.tool(annotations=mutation(destructive=True))
     def local_ai_project(
         action: Literal["start", "status", "validate", "propose", "cancel"],
         request_id: str,
@@ -72,14 +59,7 @@ def register_computer_tools(mcp, computer_call, read):
             ),
         )
 
-    @mcp.tool(
-        annotations=ToolAnnotations(
-            readOnlyHint=False,
-            destructiveHint=False,
-            idempotentHint=False,
-            openWorldHint=False,
-        )
-    )
+    @mcp.tool(annotations=mutation())
     def local_audio(
         action: Literal[
             "models", "status", "generate", "list", "read", "cancel", "unload"
@@ -114,14 +94,7 @@ def register_computer_tools(mcp, computer_call, read):
             else computer_call("status")
         )
 
-    @mcp.tool(
-        annotations=ToolAnnotations(
-            readOnlyHint=False,
-            destructiveHint=True,
-            idempotentHint=False,
-            openWorldHint=False,
-        )
-    )
+    @mcp.tool(annotations=mutation(destructive=True))
     def computer_utilities(
         action: str,
         text: str = "",
@@ -141,14 +114,7 @@ def register_computer_tools(mcp, computer_call, read):
             ),
         )
 
-    @mcp.tool(
-        annotations=ToolAnnotations(
-            readOnlyHint=False,
-            destructiveHint=True,
-            idempotentHint=False,
-            openWorldHint=True,
-        )
-    )
+    @mcp.tool(annotations=mutation(destructive=True, external=True))
     def computer_files(
         action: str,
         path: str,
@@ -174,14 +140,7 @@ def register_computer_tools(mcp, computer_call, read):
             ),
         )
 
-    @mcp.tool(
-        annotations=ToolAnnotations(
-            readOnlyHint=False,
-            destructiveHint=True,
-            idempotentHint=False,
-            openWorldHint=True,
-        )
-    )
+    @mcp.tool(annotations=mutation(destructive=True, external=True))
     def computer_execute(
         program: str, arguments: list[str], cwd: str, timeout_seconds: int = 300
     ) -> dict:
@@ -196,14 +155,7 @@ def register_computer_tools(mcp, computer_call, read):
             ),
         )
 
-    @mcp.tool(
-        annotations=ToolAnnotations(
-            readOnlyHint=False,
-            destructiveHint=False,
-            idempotentHint=False,
-            openWorldHint=False,
-        )
-    )
+    @mcp.tool(annotations=mutation())
     def computer_process(
         action: str = "read", job_id: str = "", offset: int = 0, limit: int = 30
     ) -> dict:
@@ -212,25 +164,13 @@ def register_computer_tools(mcp, computer_call, read):
             "process", dict(action=action, job_id=job_id, offset=offset, limit=limit)
         )
 
-    @mcp.tool(
-        annotations=ToolAnnotations(
-            readOnlyHint=False,
-            destructiveHint=False,
-            idempotentHint=False,
-            openWorldHint=True,
-        )
-    )
+    @mcp.tool(annotations=mutation(external=True))
     def open_chatgpt() -> dict:
         """Open https://chatgpt.com/ on the selected owner's Windows desktop. Reuses a visible tab in existing Chrome, otherwise asks Windows to open the default browser. Requires the existing owner computer grant and interactive desktop pause/yield checks. Does not log in, read chats, collect cookies or send messages. A launch request does not prove page load or login; inspect before retrying."""
         return computer_call("desktop", {"action": "open_chatgpt"})
 
     @mcp.tool(
-        annotations=ToolAnnotations(
-            readOnlyHint=False,
-            destructiveHint=True,
-            idempotentHint=False,
-            openWorldHint=True,
-        ),
+        annotations=mutation(destructive=True, external=True),
         structured_output=False,
     )
     async def computer_desktop(
@@ -316,7 +256,4 @@ def register_computer_tools(mcp, computer_call, read):
         else:
             result = await anyio.to_thread.run_sync(computer_call, "desktop", arguments)
         png = result.pop("png_base64", None)
-        blocks = [TextContent(type="text", text=json.dumps(result, ensure_ascii=False))]
-        if png:
-            blocks.append(ImageContent(type="image", data=png, mimeType="image/png"))
-        return CallToolResult(content=blocks)
+        return screenshot(result, png or None)

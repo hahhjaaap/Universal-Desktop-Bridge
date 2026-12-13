@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import json
-
-from mcp.types import CallToolResult, ImageContent, TextContent, ToolAnnotations
+from mcp.types import CallToolResult
 
 from . import desktop_vm
 from ._accelerate import base64_text
+from .server_results import mutation, screenshot
 
 
 def register_guest_tools(mcp, agent, read, propose):
@@ -47,16 +46,7 @@ def register_guest_tools(mcp, agent, read, propose):
         png = result.pop("_png")
         sha = hashlib.sha256(png).hexdigest()
         result.update(sha256=sha, unchanged=sha == last_sha256, image_bytes=len(png))
-        blocks = [TextContent(type="text", text=json.dumps(result, ensure_ascii=False))]
-        if sha != last_sha256:
-            blocks.append(
-                ImageContent(
-                    type="image",
-                    data=base64_text(png),
-                    mimeType="image/png",
-                )
-            )
-        return CallToolResult(content=blocks)
+        return screenshot(result, base64_text(png) if sha != last_sha256 else None)
 
     @mcp.tool(annotations=propose)
     def desktop_action(
@@ -146,14 +136,7 @@ def register_guest_tools(mcp, agent, read, propose):
             window_id=window_id,
         )
 
-    @mcp.tool(
-        annotations=ToolAnnotations(
-            readOnlyHint=False,
-            destructiveHint=False,
-            idempotentHint=True,
-            openWorldHint=False,
-        )
-    )
+    @mcp.tool(annotations=mutation(idempotent=True))
     def desktop_stop(session_id: str) -> dict:
         """Request closure of this approved Sandbox session only. The local owner stops its own VM child; never targets arbitrary host PIDs."""
         return desktop_vm.stop(agent, session_id)

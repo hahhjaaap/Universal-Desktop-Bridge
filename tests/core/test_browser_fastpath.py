@@ -483,3 +483,27 @@ def test_unreadable_receipt_never_starts_browser_action(engine, monkeypatch, inv
         engine.dispatch("browser", dict(args(), action="batch"))
     dispatch.assert_not_called()
     assert path.read_text() == invalid
+
+
+@pytest.mark.parametrize("mutate", [False, True])
+def test_claim_is_closed_and_mutations_synced_before_first_step(
+    engine, monkeypatch, mutate
+):
+    from udb import fastpath
+
+    sync = Mock(wraps=fastpath.os.fsync)
+    monkeypatch.setattr(fastpath.os, "fsync", sync)
+    steps = [{"action": "read"}]
+    if mutate:
+        steps.append({"action": "click", "selector": "#submit"})
+    path = batches.receipt_path(engine.folder, SID, "test-1")
+    seen = []
+
+    def dispatch(browser, step):
+        seen.append((json.loads(path.read_text())["state"], sync.called))
+        return {"ok": True}
+
+    monkeypatch.setattr(batches, "dispatch_browser", dispatch)
+    result = engine.dispatch("browser", dict(args(steps), action="fastpath"))
+    assert result["state"] == "completed"
+    assert seen == [("running", mutate)] * len(steps)

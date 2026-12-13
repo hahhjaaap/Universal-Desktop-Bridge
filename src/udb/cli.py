@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import difflib
 import json
 import re
 import sys
@@ -237,6 +236,8 @@ class _UdbArgumentParser(argparse.ArgumentParser):
                 r"invalid choice: '([A-Za-z][A-Za-z0-9_-]{0,31})'", message
             )
             if match:
+                import difflib
+
                 wrong = match.group(1)
                 commands = next(
                     (

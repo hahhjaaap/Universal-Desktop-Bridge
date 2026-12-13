@@ -5,6 +5,8 @@ import statistics
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import timeit
 import tracemalloc
 from pathlib import Path
@@ -61,7 +63,27 @@ def benchmark(folder):
         encoding="utf-8",
     )
     runner = browser_batch.BatchRunner()
-    service = SimpleNamespace(folder=folder)
+    (agent.state / "host-settings.json").write_text('{"enabled":true}', encoding="utf8")
+    browser = SimpleNamespace(read=lambda tab: {"ok": True})
+    service = SimpleNamespace(
+        folder=folder,
+        agent=agent,
+        stop_event=threading.Event(),
+        resource=dict(available_mib=8192, admission_ready=True),
+        _session=lambda sid, kind: {"object": browser},
+    )
+    ids = iter(range(200))
+
+    def browser_actions():
+        # Exercise all per-step permission, resource, verification and receipt I/O.
+        service.resource["at"] = time.time()
+        browser.deadline = time.monotonic() + 20
+        result = runner.run(
+            service, browser, dict(request, request_id=f"batch-{next(ids)}")
+        )
+        if result["completed_steps"] != 12:
+            raise ValueError(result["state"])
+
     report = dict(
         content=[dict(type="text", text="snapshot")],
         structuredContent={
@@ -72,12 +94,13 @@ def benchmark(folder):
     )
     assert desktop.batch("", steps)["completed_steps"] == 12
     assert runner.run(service, None, request)["state"] == "completed"
-    return {
+    metrics = {
         "idle_queue_poll": measure(getattr(agent, "pump_queues_local", idle), 30),
         "desktop_status_batch": measure(lambda: desktop.batch("", steps)),
         "browser_receipt_lookup": measure(
             lambda: runner.run(service, None, request), 30
         ),
+        "browser_read_batch": measure(browser_actions, 3),
         "guest_validate": measure(lambda: validate_steps(guest)),
         "proxy_snapshot": measure(
             lambda: annotate(normalized_output("computer_desktop", report))
@@ -91,6 +114,16 @@ def benchmark(folder):
             1,
         ),
     }
+
+    # Tracing the parent would only measure subprocess bookkeeping.
+    del metrics["version_process"]["peak_traced_bytes"]
+    if sys.platform.startswith("linux"):
+        import resource
+
+        metrics["process"] = {
+            "peak_rss_kib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        }
+    return metrics
 
 
 if __name__ == "__main__":

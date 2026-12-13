@@ -229,7 +229,7 @@ def is_mutation(action):
     return action not in READ_ONLY
 
 
-def claim_receipt(path, row, *, limit, capacity_error):
+def claim_receipt(path, row, *, limit, capacity_error, sync=True):
     """Return the previous record, or None after an exclusive durable claim.
 
     Callers own the namespace, digest format, grant checks and result semantics.
@@ -260,8 +260,9 @@ def claim_receipt(path, row, *, limit, capacity_error):
     try:
         with os.fdopen(handle, "w", encoding="ascii") as stream:
             stream.write(json.dumps(row, ensure_ascii=True))
-            stream.flush()
-            os.fsync(stream.fileno())
+            if sync:
+                stream.flush()
+                os.fsync(stream.fileno())
     except Exception as exc:
         raise PolicyError("FastPath receipt creation failed; do not retry") from exc
     return None

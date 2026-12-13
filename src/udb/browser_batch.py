@@ -169,6 +169,9 @@ class BatchRunner:
             path,
             row,
             limit=256,
+            # Close every record before dispatch. Force a disk sync before any
+            # possible mutation, including one after read-only steps.
+            sync=any(is_mutation(step["action"]) for step in steps),
             capacity_error="Session batch receipt limit reached; close this session before starting another",
         )
         if old is not None:

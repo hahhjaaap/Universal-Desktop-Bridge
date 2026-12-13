@@ -154,7 +154,12 @@ def test_release_workflow_requires_explicit_manual_confirmation():
     assert "workflow_run:" not in workflow
     assert "confirm_unprotected_release:" in workflow
     assert "default: false" in workflow
-    assert "inputs.confirm_unprotected_release == true" in workflow
+    assert (
+        workflow.count(
+            "UDB_ALLOW_UNPROTECTED: ${{ inputs.confirm_unprotected_release }}"
+        )
+        == 2
+    )
     assert "github.actor == github.repository_owner" in workflow
     assert "github.triggering_actor == github.repository_owner" in workflow
     assert workflow.count("--manual-unprotected") == 2
@@ -165,6 +170,10 @@ def test_release_workflow_requires_explicit_manual_confirmation():
     assert "approve_v014_without_live_acceptance:" in workflow
     assert "inputs.approve_v014_without_live_acceptance == true" in workflow
     assert "inputs.confirm_release_acceptance == true ||" in workflow
+    assert "inputs.prepare_only == false &&" in workflow
+    assert "UDB_EXPECTED_SHA: ${{ inputs.expected_sha }}" in workflow
+    assert "$env:UDB_EXPECTED_SHA -cne $env:UDB_RELEASE_SHA" in workflow
+    assert "$env:UDB_PREPARE_ONLY -ceq 'false' -and" in workflow
     assert (
         "The explicit owner live-acceptance waiver is limited to v0.14.0." in workflow
     )
@@ -177,6 +186,31 @@ def test_release_workflow_requires_explicit_manual_confirmation():
         < workflow.index("gh release create")
         < workflow.index("tools/check_public_installer.py")
     )
+
+
+def test_candidate_preparation_cannot_publish():
+    from pathlib import Path
+
+    workflow = (
+        Path(__file__).resolve().parents[1]
+        / ".github"
+        / "workflows"
+        / "one-command-release.yml"
+    ).read_text(encoding="utf-8")
+    preparation, release = workflow.split("\n  release:\n", 1)
+    prepare_input = preparation.split("prepare_only:", 1)[1].split(
+        "confirm_unprotected_release:", 1
+    )[0]
+    assert "default: true" in prepare_input
+    assert "contents: read" in preparation
+    for privilege in ("contents: write", "id-token: write", "attestations: write"):
+        assert privilege not in preparation
+    assert "gh release create" not in preparation
+    assert "inputs.prepare_only == false &&" in release
+    assert "inputs.confirm_release_acceptance == true ||" in release
+    assert "reports/installer-acceptance.json" in preparation
+    assert "reports/release-candidate.json" in preparation
+    assert "'--from-v016'" in preparation
 
 
 def test_owner_initiated_manual_dispatch_on_main_is_allowed():

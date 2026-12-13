@@ -2,8 +2,17 @@ name: one-command-windows-release
 on:
   workflow_dispatch:
     inputs:
+      expected_sha:
+        description: "Exact reviewed 40-character main commit SHA"
+        required: true
+        type: string
+      prepare_only:
+        description: "Build and validate candidate assets without creating a release"
+        required: true
+        type: boolean
+        default: true
       confirm_unprotected_release:
-        description: "I approve publishing tested main without branch protection"
+        description: "Legacy opt-in: I approve publishing tested main without branch protection"
         required: true
         type: boolean
         default: false
@@ -34,14 +43,22 @@ jobs:
       github.ref == 'refs/heads/main' &&
       github.actor == github.repository_owner &&
       github.triggering_actor == github.repository_owner &&
-      inputs.confirm_unprotected_release == true &&
-      (inputs.confirm_release_acceptance == true ||
+      (inputs.prepare_only == true ||
+       inputs.confirm_release_acceptance == true ||
        inputs.approve_v014_without_live_acceptance == true)
     runs-on: windows-latest
     timeout-minutes: 40
     env:
       UDB_RELEASE_SHA: ${{ github.sha }}
     steps:
+      - name: Require the explicitly reviewed source revision
+        env:
+          UDB_EXPECTED_SHA: ${{ inputs.expected_sha }}
+        shell: pwsh
+        run: |
+          if ($env:UDB_EXPECTED_SHA -cnotmatch '^[a-f0-9]{40}$' -or $env:UDB_EXPECTED_SHA -cne $env:UDB_RELEASE_SHA) {
+            throw 'The reviewed source revision is not the dispatched main SHA.'
+          }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ env.UDB_RELEASE_SHA }}
@@ -53,11 +70,18 @@ jobs:
         id: gate
         env:
           GH_TOKEN: ${{ github.token }}
+          UDB_PREPARE_ONLY: ${{ inputs.prepare_only }}
+          UDB_ALLOW_UNPROTECTED: ${{ inputs.confirm_unprotected_release }}
         shell: pwsh
         run: |
-          $arguments = @('tools/release_gate.py', '--repository', $env:GITHUB_REPOSITORY, '--sha', $env:UDB_RELEASE_SHA, '--manual-unprotected')
+          $arguments = @('tools/release_gate.py', '--repository', $env:GITHUB_REPOSITORY, '--sha', $env:UDB_RELEASE_SHA)
+          if ($env:UDB_PREPARE_ONLY -ceq 'false' -and $env:UDB_ALLOW_UNPROTECTED -ceq 'true') { $arguments += '--manual-unprotected' }
           python @arguments
           if ($LASTEXITCODE -ne 0) { throw 'Release CI gate failed.' }
+      - name: Stop if the exact revision is not eligible
+        if: steps.gate.outputs.publish != 'true'
+        shell: pwsh
+        run: throw 'The release gate did not approve this exact unpublished revision.'
       - name: Fail closed if the missing-live-acceptance waiver is used for any other version
         if: inputs.approve_v014_without_live_acceptance == true && steps.gate.outputs.publish == 'true'
         shell: pwsh
@@ -80,7 +104,7 @@ jobs:
           python tools/check_frozen.py dist/udb.exe --expected-revision "$env:UDB_RELEASE_SHA"
           if ($LASTEXITCODE -ne 0) { throw 'Frozen acceptance failed.' }
           $version = '${{ steps.gate.outputs.version }}'
-          $arguments = @('tools/check_installer.py', 'install.ps1', "dist/udb-$version-windows-standalone.zip")
+          $arguments = @('tools/check_installer.py', 'install.ps1', "dist/udb-$version-windows-standalone.zip", '--report', 'reports/installer-acceptance.json')
           if ($version -eq '0.14.0') { $arguments += '--from-v013' }
           if ($version -eq '0.17.0') { $arguments += '--from-v016' }
           python @arguments
@@ -95,6 +119,35 @@ jobs:
           $hash = (Get-FileHash dist/udb-windows-x64.zip -Algorithm SHA256).Hash.ToLowerInvariant()
           [IO.File]::WriteAllText((Join-Path $PWD 'dist/SHA256SUMS'),$hash + '  udb-windows-x64.zip' + "`n",[Text.Encoding]::ASCII)
           Copy-Item install.ps1 dist/install.ps1 -Force
+      - name: Record candidate build identity and asset hashes
+        if: steps.gate.outputs.publish == 'true'
+        shell: pwsh
+        env:
+          UDB_RELEASE_VERSION: ${{ steps.gate.outputs.version }}
+          UDB_PREPARE_ONLY: ${{ inputs.prepare_only }}
+        run: |
+          $hashes = [ordered]@{}
+          foreach ($asset in @('udb.exe', 'udb-windows-x64.zip', 'SHA256SUMS', 'install.ps1')) {
+            $hashes[$asset] = (Get-FileHash "dist/$asset" -Algorithm SHA256).Hash.ToLowerInvariant()
+          }
+          [ordered]@{
+            source_sha = $env:UDB_RELEASE_SHA
+            version = $env:UDB_RELEASE_VERSION
+            prepare_only = ($env:UDB_PREPARE_ONLY -ceq 'true')
+            workflow_run_id = $env:GITHUB_RUN_ID
+            workflow_run_attempt = $env:GITHUB_RUN_ATTEMPT
+            sha256 = $hashes
+          } | ConvertTo-Json -Depth 4 | Set-Content reports/release-candidate.json -Encoding utf8NoBOM
+      - name: Retain automated candidate acceptance evidence
+        if: steps.gate.outputs.publish == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-candidate-evidence
+          path: |
+            reports/installer-acceptance.json
+            reports/release-candidate.json
+          if-no-files-found: error
+          retention-days: 7
       - name: Store only validated release assets
         if: steps.gate.outputs.publish == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -109,7 +162,11 @@ jobs:
 
   release:
     needs: build
-    if: needs.build.outputs.publish == 'true'
+    if: >-
+      inputs.prepare_only == false &&
+      needs.build.outputs.publish == 'true' &&
+      (inputs.confirm_release_acceptance == true ||
+       inputs.approve_v014_without_live_acceptance == true)
     permissions:
       contents: write
       actions: read
@@ -165,8 +222,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          UDB_ALLOW_UNPROTECTED: ${{ inputs.confirm_unprotected_release }}
         run: |
-          $arguments = @('tools/release_gate.py', '--repository', $env:GITHUB_REPOSITORY, '--sha', $env:UDB_RELEASE_SHA, '--manual-unprotected')
+          $arguments = @('tools/release_gate.py', '--repository', $env:GITHUB_REPOSITORY, '--sha', $env:UDB_RELEASE_SHA)
+          if ($env:UDB_ALLOW_UNPROTECTED -ceq 'true') { $arguments += '--manual-unprotected' }
           $gateJson = python @arguments
           if ($LASTEXITCODE -ne 0) { throw 'Final release CI gate failed.' }
           $gate = $gateJson | ConvertFrom-Json

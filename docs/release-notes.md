@@ -1,6 +1,6 @@
 # UDB 0.17.0 Windows release notes
 
-Candidate changes since the published [v0.16.0](https://github.com/hahhjaaap/Universal-Desktop-Bridge/releases/tag/v0.16.0).
+Changes since the published [v0.16.0](https://github.com/hahhjaaap/Universal-Desktop-Bridge/releases/tag/v0.16.0).
 
 - **Orbit Desktop:** A redesigned full Qt workspace opens on launch, with
   Overview, UDB Live, Devices, Permissions and Settings. Quick controls and
@@ -24,6 +24,20 @@ Candidate changes since the published [v0.16.0](https://github.com/hahhjaaap/Uni
   Rust accelerates hot paths while Python retains permission and lifecycle
   enforcement. Local fixture measurements are not a real-game or end-to-end
   latency guarantee.
+- **Shared desktop runtime and MCP catalog:** Consolidate Orbit and advanced
+  manager lifecycle, operation guards, setup and settings. Define common
+  companion schemas and mutation hints once, preserving all 44 public tools.
+- **Execution hot paths:** Compile browser plans once; reduce receipt lookups,
+  snapshot copying, idle queue reads, guest encoding and CLI initialization.
+  Claim work transactionally and recheck grants before dispatch. Keep distinct
+  security and retry boundaries across browser, Windows, Sandbox and projects.
+  The Phase 1 and Phase 2 PR benchmarks report local improvements and 799
+  fewer nonblank/non-comment Python runtime lines in total; these are
+  historical measured changes, not a guaranteed end-to-end speedup.
+- **Documentation and maintenance:** Refresh the README, bilingual onboarding
+  and documentation index; remove the retired Tailscale listener and redundant
+  test-only code while preserving the legacy outbound router and native
+  fallbacks.
 - **Compatibility:** Preserve the existing public MCP tool families, device
   pairing, explicit grants, managed update/rollback and no-replay boundaries.
   This release does not require a GUI rewrite in Rust or change the existing
@@ -31,10 +45,9 @@ Candidate changes since the published [v0.16.0](https://github.com/hahhjaaap/Uni
 
 ## Acceptance and publication
 
-This is a release candidate, not a published binary. Exact-revision CI,
-frozen executable and installer validation, provenance, real paired-device
-upgrade/rollback, Windows sign-in and owner-reviewed end-to-end acceptance
-remain required. The v0.14.0-specific waiver does not apply. Authenticode
+Publication requires exact-revision CI, frozen executable and installer
+validation, provenance, real paired-device upgrade/rollback, Windows sign-in
+and owner-reviewed end-to-end acceptance. The v0.14.0-specific waiver does not apply. Authenticode
 signing and independent public-rollout security review remain separate.
 See the [release checklist](release-017-acceptance.md) and
 [release verification](release-security.md).

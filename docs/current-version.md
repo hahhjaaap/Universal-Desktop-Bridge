@@ -13,13 +13,21 @@ setup/Fleet changes and Orbit Desktop from PRs #305–307. The PR #307 head
 passed its five CI workflows and 118 focused Windows source tests. These
 are historical pre-version-bump results. PR #308 subsequently passed all five
 PR workflows and merged as `baa7335aee0ca089fca49bd34ea992de8d76fd9e`.
-Neither result proves live sign-in/reboot, paired-device acceptance, or
-publication of the exact 0.17 artifact.
+PRs #309–312 subsequently integrated maintenance cleanup, documentation,
+shared desktop and catalog construction, and execution-path simplification.
+PR #312 at `d4d95e627860aa633c3220624b18c8a8de768f1a` passed nine PR
+workflows and merged as `b28c6cb6d7bc5305106e0043332e607c0cb96d86`.
+The Phase 1 and Phase 2 benchmarks are local, historical evidence, not the
+end-to-end release gate. No result above proves live sign-in/reboot,
+paired-device acceptance or publication of the exact 0.17 artifact.
 
 ## Release approval
 
 The repository owner dispatches `one-command-windows-release` from `main`
-only after reviewing the external acceptance evidence. The workflow requires
+with the exact reviewed main SHA. The default preparation-only mode builds
+and validates a candidate without publication. Publication requires a separate
+explicit dispatch after external acceptance review; see the
+[owner release commands](release-017-acceptance.md#owner-release-commands). The workflow requires
 successful push runs of package/regression CI, CodeQL and runtime dependency
 audit for the exact current main SHA. It rejects an existing release or a
 conflicting tag. Frozen and installer checks run before creating and verifying

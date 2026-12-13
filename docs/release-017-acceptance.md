@@ -61,6 +61,45 @@ supporting an active conversation. Check Windows 10 and 11 x64.
   at least 50 attempts per build and the release scoring profile (p95 ≤ 6 s),
   including all failures. Report cold startup separately.
 
+## Owner release commands
+
+Run these in an authenticated repository-owner PowerShell terminal. Confirm
+the reviewed SHA rather than substituting an unreviewed newer revision.
+Keep `main` protected; the historical unprotected-release and v0.14 waivers
+are not needed for 0.17.
+
+```powershell
+$repo = "hahhjaaap/Universal-Desktop-Bridge"
+$sha = gh api "repos/$repo/git/ref/heads/main" --jq '.object.sha'
+if ($LASTEXITCODE -ne 0 -or $sha -cnotmatch '^[a-f0-9]{40}$') {
+    throw "Cannot resolve exact main revision."
+}
+# Review this revision and its complete main push CI before dispatch.
+gh workflow run one-command-release.yml --repo $repo --ref main -f "expected_sha=$sha" -f prepare_only=true -f confirm_unprotected_release=false -f confirm_release_acceptance=false -f approve_v014_without_live_acceptance=false
+```
+
+The build-only run needs green exact-main CI and branch protection. It uploads
+`validated-release-assets` and `release-candidate-evidence` (automated
+installer report and build identity/hash manifest). Download and preserve them
+from that trusted Actions run for isolated Windows acceptance. Artifacts
+expire after seven days; they are not public release assets. Preparation
+never grants publication permissions or creates a tag.
+
+Only **after** the owner reviews the external acceptance evidence for the
+same source revision, dispatch the publication mode:
+
+```powershell
+gh workflow run one-command-release.yml --repo $repo --ref main -f "expected_sha=$sha" -f prepare_only=false -f confirm_unprotected_release=false -f confirm_release_acceptance=true -f approve_v014_without_live_acceptance=false
+```
+
+Do not run the publication command with missing live evidence. If main has
+changed, review and repeat acceptance for the new revision instead.
+Publication rebuilds the exact reviewed source, validates its frozen EXE and
+installer, then attests those exact published bytes; preparation artifacts are
+not automatically promoted. Do not assume separately built ZIPs are
+byte-identical. Record the publication run's final asset hashes and verify
+the release after upload.
+
 ## Publication and public rollout
 
 - [ ] Owner reviews external acceptance and exact-main CI; dispatch the

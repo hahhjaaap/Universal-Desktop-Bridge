@@ -3,7 +3,11 @@
 > **Release verification, not publication authorization.** Select an existing published tag, verify the installer before executing it, and keep that exact version pinned. [current source and release status](current-version.md).
 
 The current publication workflow is **manual-only** and requires owner review of
-paired Windows upgrade/rollback and end-to-end acceptance evidence. It first
+paired Windows upgrade/rollback and end-to-end acceptance evidence. The owner
+can first run the default preparation-only mode on the exact reviewed,
+protected main SHA without publishing; see the
+[owner release commands](release-017-acceptance.md#owner-release-commands).
+Publication requires an explicit separate dispatch. It first
 checks the exact `main` revision's required push CI, builds and tests the
 Windows package, and stages three validated assets:
 
@@ -25,9 +29,8 @@ not install or redistribute its assets until the issue is resolved.
 
 ## Verify downloaded assets
 
-Use a current GitHub CLI with `gh attestation` support. For example, after
-select the already published baseline `v0.16.0`. Use PowerShell in an empty
-download directory with a current GitHub CLI:
+Select the already published baseline `v0.16.0`. Use PowerShell in an empty
+download directory with a current GitHub CLI supporting `gh attestation`:
 
 ```powershell
 $repo = "hahhjaaap/Universal-Desktop-Bridge"

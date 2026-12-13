@@ -15,21 +15,27 @@ def metadata(status):
     )
 
 
-def annotate(result):
-    """Derive outcomes from UDB metadata or structured backend reports, never text."""
-    if not isinstance(result, dict):
-        return result
-    extra = dict(result.get("_meta") or {})
-    supplied = extra.get("udb")
-    marker = supplied.get("status") if isinstance(supplied, dict) else None
+def declared_status(result):
+    extra = result.get("_meta")
+    supplied = extra.get("udb") if isinstance(extra, dict) else None
+    return supplied.get("status") if isinstance(supplied, dict) else None
+
+
+def result_status(result):
+    """Use only structured control-plane fields, never document or terminal text."""
+    marker = declared_status(result)
     report = result.get("structuredContent")
     structured = report_outcome(report).status if isinstance(report, dict) else "PASS"
     if result.get("isError") is True or "ERROR" in (marker, structured):
-        status = "ERROR"
-    elif "RUNNING" in (marker, structured):
-        status = "RUNNING"
-    else:
-        status = "PASS"
+        return "ERROR"
+    return "RUNNING" if "RUNNING" in (marker, structured) else "PASS"
+
+
+def annotate(result):
+    if not isinstance(result, dict):
+        return result
+    extra = dict(result.get("_meta") or {})
+    status = result_status(result)
     extra["udb"] = metadata(status)
     return dict(result, _meta=extra)
 

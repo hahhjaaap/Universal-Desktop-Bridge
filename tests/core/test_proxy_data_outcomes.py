@@ -217,3 +217,10 @@ def test_terminal_output_remains_a_string_with_real_process_metadata():
         report
     )
     assert normalized_output("terminal_start", response) == response
+
+
+def test_status_append_does_not_mutate_worker_reply():
+    source = {"content": [{"type": "text", "text": "PASS | status"}]}
+    normalized = normalized_output("bridge_status", source)
+    normalized["content"].append({"type": "text", "text": "proxy health"})
+    assert source == {"content": [{"type": "text", "text": "PASS | status"}]}

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import re
 from typing import Any, NamedTuple
 
@@ -56,21 +55,6 @@ class Outcome(NamedTuple):
 def native_status(text: str) -> str | None:
     match = re.match(r"^(PASS|RUNNING|ERROR)\s*\|", text.strip())
     return match.group(1) if match else None
-
-
-def report_from_text(text: str) -> dict[str, Any] | None:
-    candidate = text
-    for _ in range(3):
-        try:
-            parsed = json.loads(candidate)
-        except (TypeError, ValueError, RecursionError):
-            return None
-        if isinstance(parsed, dict):
-            return parsed
-        if not isinstance(parsed, str):
-            return None
-        candidate = parsed
-    return None
 
 
 def report_outcome(report: dict[str, Any]) -> Outcome:

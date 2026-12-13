@@ -71,7 +71,11 @@ class DesktopWindow(QMainWindow):
 
     @property
     def busy(self):
-        return (self.workspace or self).worker is not None
+        return self.controller.busy
+
+    @busy.setter
+    def busy(self, value):
+        self.controller.busy = value
 
     def run_background(self, fn, done=None):
         # The two views control one process owner. Serialize local actions
@@ -79,10 +83,12 @@ class DesktopWindow(QMainWindow):
         if self.busy or self._closing:
             return
         owner = self.workspace or self
-        owner.worker = Worker(fn)
+        self.worker = Worker(fn)
+        self.busy = True
 
         def finish(result, error=None):
-            owner.worker = None
+            self.worker = None
+            self.busy = False
             self.refresh()
             if self is not owner:
                 owner.refresh()
@@ -91,7 +97,11 @@ class DesktopWindow(QMainWindow):
             if error is not None:
                 self.operation_error(error)
 
-        owner.worker.start(finish, lambda message: finish(None, message))
+        try:
+            self.worker.start(finish, lambda message: finish(None, message))
+        except Exception as exc:
+            finish(None, str(exc))
+            return
         self.operation_started()
 
     def operation_error(self, message):

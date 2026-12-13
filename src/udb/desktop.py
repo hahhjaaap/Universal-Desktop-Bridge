@@ -94,6 +94,7 @@ class DesktopController:
         self.handles = {}
         self.lock = threading.RLock()
         self.closed = threading.Event()
+        self.busy = False
         self.ready = False
         self.error = ""
         self.host_service = None

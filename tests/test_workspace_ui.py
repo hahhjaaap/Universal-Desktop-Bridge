@@ -303,3 +303,15 @@ def test_overview_pending_count_matches_review_after_expiry(screen):
             )
     assert agent.pending_local(count_only=True) == 1
     assert [r["id"] for r in agent.pending_local()] == ["live"]
+
+
+def test_worker_submission_failure_releases_shared_operation(screen, monkeypatch):
+    def unavailable(*_):
+        raise RuntimeError("pool unavailable")
+
+    monkeypatch.setattr(manager.Worker, "start", unavailable)
+    outcomes = []
+    screen.run_background(lambda: outcomes.append("ran"), outcomes.append)
+    assert outcomes == [None]
+    assert not screen.busy and screen.worker is None
+    assert screen.action.isEnabled() and screen.notice.isVisible()

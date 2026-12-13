@@ -19,7 +19,7 @@ from .browser_click_postcondition import (
     click_with_postcondition,
 )
 from .core import PolicyError, reject_links
-from .fastpath import compile_plan, gate, is_mutation
+from .fastpath import claim_receipt, compile_plan, gate, is_mutation
 from .fastpath import verified as verify_result
 from .host_client import _read_json, atomic_json, enabled
 from .resources import require_capacity
@@ -156,11 +156,22 @@ class BatchRunner:
         fastpath = plan is not None
         observed = {}
         click_document = None
-        try:
-            old = _read_json(path, 4096)
-        except FileNotFoundError:
-            pass
-        else:
+        row = {
+            "request_id": rid,
+            "digest": digest,
+            "state": "running",
+            "total_steps": len(steps),
+            "completed_steps": 0,
+            "started_at": time.time(),
+            "replayed": False,
+        }
+        old = claim_receipt(
+            path,
+            row,
+            limit=256,
+            capacity_error="Session batch receipt limit reached; close this session before starting another",
+        )
+        if old is not None:
             receipt = _public_receipt(old, rid)
             if old.get("digest") != digest:
                 raise PolicyError("Batch request_id already used for different actions")
@@ -173,22 +184,6 @@ class BatchRunner:
                 result_available=False,
                 outcome_unknown=old.get("state") == "running",
             )
-        path.parent.mkdir(parents=True, exist_ok=True)
-        reject_links(path.parent)
-        if sum(p.suffix == ".json" for p in path.parent.iterdir()) >= 256:
-            raise PolicyError(
-                "Session batch receipt limit reached; close this session before starting another"
-            )
-        row = {
-            "request_id": rid,
-            "digest": digest,
-            "state": "running",
-            "total_steps": len(steps),
-            "completed_steps": 0,
-            "started_at": time.time(),
-            "replayed": False,
-        }
-        atomic_json(path, row)  # Persist before any page mutation.
         results = []
         tab = args.get("tab_id", "")
         flag = path.with_suffix(".cancel")

@@ -1,4 +1,4 @@
-"""Bounded, declarative FastPath planning for an already owned UDB browser.
+"""Bounded browser planning and common FastPath receipt and evidence checks.
 
 FastPath never runs caller JavaScript, OS commands, or alternate browser
 profiles. It reuses BatchRunner's durable one-shot receipts, owner permission
@@ -8,10 +8,13 @@ order; page mutations still execute serially.
 
 from __future__ import annotations
 
+import json
+import os
 import re
 from dataclasses import dataclass
 
-from .core import PolicyError
+from .core import PolicyError, reject_links
+from .host_client import _read_json
 
 MAX_FASTPATH_STEPS = 12
 PLAN_FIELDS = frozenset(
@@ -224,3 +227,41 @@ def gate(step, observations):
 
 def is_mutation(action):
     return action not in READ_ONLY
+
+
+def claim_receipt(path, row, *, limit, capacity_error):
+    """Return the previous record, or None after an exclusive durable claim.
+
+    Callers own the namespace, digest format, grant checks and result semantics.
+    Never delete an incomplete record or fall through to execution on a read error.
+    """
+
+    def existing():
+        previous = _read_json(path, 4096)
+        if not isinstance(previous, dict):
+            raise PolicyError("Invalid FastPath receipt; do not replay actions")
+        return previous
+
+    try:
+        return existing()
+    except FileNotFoundError:
+        pass
+    path.parent.mkdir(parents=True, exist_ok=True)
+    reject_links(path.parent)
+    reject_links(path)
+    with os.scandir(path.parent) as entries:
+        if sum(entry.name.endswith(".json") for entry in entries) >= limit:
+            raise PolicyError(capacity_error)
+    flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_BINARY", 0)
+    try:
+        handle = os.open(path, flags, 0o600)
+    except FileExistsError:
+        return existing()
+    try:
+        with os.fdopen(handle, "w", encoding="ascii") as stream:
+            stream.write(json.dumps(row, ensure_ascii=True))
+            stream.flush()
+            os.fsync(stream.fileno())
+    except Exception as exc:
+        raise PolicyError("FastPath receipt creation failed; do not retry") from exc
+    return None

@@ -452,10 +452,12 @@ def test_fastpath_compiles_once_and_reads_one_receipt_after_eviction(
     engine, monkeypatch
 ):
     compile_once = Mock(wraps=batches.compile_plan)
-    read = Mock(wraps=batches._read_json)
+    from udb import fastpath
+
+    read = Mock(wraps=fastpath._read_json)
     dispatch = Mock(return_value={"ok": True})
     monkeypatch.setattr(batches, "compile_plan", compile_once)
-    monkeypatch.setattr(batches, "_read_json", read)
+    monkeypatch.setattr(fastpath, "_read_json", read)
     monkeypatch.setattr(batches, "dispatch_browser", dispatch)
     payload = dict(
         args([{"action": "click", "selector": "#submit"}]), action="fastpath"
@@ -468,3 +470,16 @@ def test_fastpath_compiles_once_and_reads_one_receipt_after_eviction(
     assert not receipt["replayed"] and not receipt["result_available"]
     assert "digest" not in receipt and read.call_count == 1
     assert dispatch.call_count == 1
+
+
+@pytest.mark.parametrize("invalid", ["null", "{", "[]"])
+def test_unreadable_receipt_never_starts_browser_action(engine, monkeypatch, invalid):
+    path = batches.receipt_path(engine.folder, SID, "test-1")
+    path.parent.mkdir(parents=True)
+    path.write_text(invalid)
+    dispatch = Mock()
+    monkeypatch.setattr(batches, "dispatch_browser", dispatch)
+    with pytest.raises(ValueError):
+        engine.dispatch("browser", dict(args(), action="batch"))
+    dispatch.assert_not_called()
+    assert path.read_text() == invalid

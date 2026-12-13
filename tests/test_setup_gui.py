@@ -120,7 +120,13 @@ def test_first_run_and_reboot_use_verified_account_route_without_repeating_oauth
     dialog.next.click()
     complete(app, dialog)
     assert dialog.phase == "permissions" and len(calls) == 4
+    dialog.language.setCurrentIndex(0)
+    assert "Previously verified" in dialog.title.text()
+    assert "No fresh authenticated MCP evidence" in dialog.detail.text()
+    assert "bridge_status" in dialog.detail.text()
     dialog.language.setCurrentIndex(1)
+    assert "Đã xác minh trước đó" in dialog.title.text()
+    assert "Chưa có bằng chứng MCP xác thực mới" in dialog.detail.text()
     assert dialog.next.text() == "Hoàn tất"
     dialog.next.click()
     assert setup_gui.startup_action(home) == "reconnect"

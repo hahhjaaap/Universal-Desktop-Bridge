@@ -238,8 +238,8 @@ _MESSAGES = {
     "cloud_agent": ("2 · Connecting Cloud Agent…", "2 · Đang kết nối Cloud Agent…"),
     "chatgpt_authorization": ("3 · Verify in ChatGPT", "3 · Xác minh trong ChatGPT"),
     "permissions": (
-        "4 · Connected • Review your Windows preferences",
-        "4 · Đã kết nối • Xem tùy chọn Windows",
+        "4 · Previously verified • Review your Windows preferences",
+        "4 · Đã xác minh trước đó • Xem tùy chọn Windows",
     ),
     "ready": (
         "4 · Ready • Cloud Agent online, authenticated MCP verified",
@@ -394,6 +394,11 @@ class SetupDialog(QDialog):
                 "Keep your current permissions or review optional Windows access. Turning off Cloud Agent disables automatic reconnection.",
                 "Giữ quyền hiện tại hoặc xem quyền Windows tùy chọn. Tắt Cloud Agent sẽ tắt tự kết nối lại.",
             )
+            if phase == "permissions":
+                detail += "\n\n" + self.t(
+                    "No fresh authenticated MCP evidence is available. Ask ChatGPT to run bridge_status on this PC to verify the current connection.",
+                    "Chưa có bằng chứng MCP xác thực mới. Yêu cầu ChatGPT chạy bridge_status trên máy này để kiểm tra kết nối hiện tại.",
+                )
         self.detail.setText(detail)
         self.feedback.setText(self.t(*_MESSAGES[self.error]) if self.error else "")
         self.open_button.setVisible(chat or phase == "approval")

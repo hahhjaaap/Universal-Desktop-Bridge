@@ -254,19 +254,23 @@ def self_test(preview_dir=None):
             quick.resume_button,
             quick.handoff_button,
             quick.stop_button,
+            quick.setup_button,
+            quick.expand_button,
         ):
             assert button.isVisible()
             assert quick.rect().contains(button.mapTo(quick, button.rect().center()))
         quick.resize(480, 560)
         app.processEvents()
-        assert quick.height() <= 560
+        assert quick.height() <= 560, f"Compact controls height: {quick.height()}"
         for button in (
             quick.pause_button,
             quick.resume_button,
             quick.handoff_button,
             quick.stop_button,
+            quick.setup_button,
             quick.expand_button,
         ):
+            assert button.isVisible()
             assert quick.rect().contains(button.mapTo(quick, button.rect().center()))
         if captures:
             assert quick.grab().save(str(captures / "quick-small.png"))

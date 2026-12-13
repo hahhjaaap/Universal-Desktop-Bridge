@@ -1,5 +1,7 @@
 # UDB per-tool optimization group 71–80
 
+> **Historical engineering record — not a current runbook or performance guarantee.** Original dates, experiments and observations are retained. For current behavior and release gates, see [current source and release status](current-version.md) and [documentation index](README.md).
+
 **Status:** implementation proposal, pending CI and merge. This group follows
 [the 100-step inventory draft (PR #194)](https://github.com/hahhjaaap/Universal-Desktop-Bridge/pull/194).
 Historical steps 31–40 have not been independently reconciled. These are

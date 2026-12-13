@@ -1,52 +1,56 @@
-# ChatGPT UDB Desktop Bridge setup
+# Connect UDB to ChatGPT
 
-> **Docs reviewed 2026-11-13 — UDB 0.12.0:** **Staging/opt-in scope.** Features and grants described below are not enabled for arbitrary devices and are not proof of a live ChatGPT connection. Check [current-version.md](current-version.md) and the installed `udb --version` before using commands.
+> **0.17 source guide; deployment-dependent.** The private custom MCP route
+> is separate from a public App Directory submission. Verify the installed
+> client and deployed Access/Worker configuration independently.
 
-## Staging example — obtain the correct MCP resource
+## Owner workflow
 
-The ChatGPT plugin package is maintained in `integrations/chatgpt-plugin/`. The following staging configuration is an example, not a universal current endpoint. `udb mcp-config` prints the legacy per-device URL. If the opt-in account Fleet feature is enabled and the device is linked, use the shared `/v1/account/mcp` URL printed by `udb setup` instead; add it once for the account, not once per device. Confirm the actual Worker/Access configuration separately.
+1. On the intended Windows PC open UDB Connect or run `udb setup`.
+2. Complete the separate Cloudflare Access device approval if needed. Compare
+   the device fingerprint, then approve. Never copy a pairing credential.
+3. Use the exact MCP URL displayed by the setup handoff. A verified Fleet
+   link uses `/v1/account/mcp`; otherwise use the device-specific resource.
+   `udb mcp-config` follows the saved verified route.
+4. In ChatGPT, add a custom MCP server if your account/workspace supports
+   this feature, using Streamable HTTP and the configured OAuth flow.
+   Complete user sign-in and consent. Reuse an existing matching connection.
+5. Verify a read-only `bridge_status` call. In Fleet mode, first call
+   `list_devices` and pass the selected device_id.
+6. Approve any additional Windows access locally. A read-only scope or
+   visible tool schema is not permission to execute an owner operation.
 
-- **Plugin name:** UDB Desktop Bridge
-- **MCP transport:** Streamable HTTP
-- **MCP endpoint:** the reviewed per-device URL from `udb mcp-config`, or the shared `/v1/account/mcp` URL from `udb setup` when Fleet is enabled
-- **OAuth:** Cloudflare Access Managed OAuth with Dynamic Client Registration
-- **Requested resource scope:** `udb:read`
-- **Environment:** staging only
+No OpenAI API key is required for the ChatGPT custom MCP connection itself.
+There is no supported automatic plugin installation or OAuth-consent bypass.
 
-The package contains no client secret, access token, refresh token, pairing secret, or Cloudflare credential. The endpoint is device-scoped and remains protected by Cloudflare Access. Production is not configured in this package.
+## Operator configuration
 
-## Cloudflare Access callback allowlist
+Use a Cloudflare Access Managed OAuth application protecting the exact MCP
+resource and a separate Access audience for browser device approval. The
+staging OAuth profile uses Dynamic Client Registration and PKCE. The
+historically reviewed ChatGPT callback patterns were
+`https://chatgpt.com/connector/oauth/*` and
+`https://chatgpt.com/connector_platform_oauth_redirect`.
+Reconfirm the callback requirements of the actual client before deployment.
+Never broaden an Access policy merely to pass discovery.
 
-The staging Access application `UDB Staging MCP` allows both official ChatGPT callback patterns:
+See [automatic setup](automatic-setup.md) and [Account Fleet](account-fleet-mcp.md)
+for the flag, identity and rollout requirements. The package in
+[integrations/chatgpt-plugin](../integrations/chatgpt-plugin/README.md)
+is a staging example, not a public directory listing or a universal endpoint.
 
-- `https://chatgpt.com/connector/oauth/*`
-- `https://chatgpt.com/connector_platform_oauth_redirect`
+## Verify and troubleshoot
 
-The stable callback was added after a real DCR request returned HTTP 400 with `invalid_client_metadata` because it was not on the allowlist. The existing callback-ID pattern remains enabled. The Access policy, device-scoped domains, and 10-minute token lifetime were preserved.
+From an approved source checkout, the preflight supports either
+`--relay YOUR_REVIEWED_RELAY --device-id YOUR_DEVICE_ID` or
+`--relay YOUR_REVIEWED_RELAY --account-fleet` with
+`python tools/check_chatgpt_oauth.py`.
+The default checks are read-only. The optional --register-client action
+registers a disposable OAuth client; use only with separate operator approval.
+Public metadata, a 401 challenge and successful DCR are not evidence of
+user consent or a live Windows call.
 
-## Owner connection and acceptance
-
-1. Open the existing private **UDB Desktop Bridge** custom MCP connection in ChatGPT.
-2. Select Connect and complete the Cloudflare Access sign-in and OAuth consent.
-3. Confirm that the MCP server exposes `tools/list` after authentication.
-4. In Fleet mode, call `list_devices`, choose the intended `device_id`, and call `bridge_status` with that ID. In per-device mode, verify the device bound to that URL.
-5. Read one synthetic fixture file that the owner has explicitly allowed; compare its SHA-256 with the known expected hash.
-6. Verify wrong-account, wrong-device, offline-device, revoked-session and unauthorized-write denials.
-
-Public metadata checks, DCR registration, and an HTTP 302 to the Access login page are pre-authentication checks only. They do not prove a user has authenticated or that a Windows tool call works. Do not report end-to-end connectivity as complete until the owner completes the steps above.
-
-## Safe diagnostic
-
-Run the read-only preflight from a machine with Python and network access:
-
-```powershell
-python tools/check_chatgpt_oauth.py --relay https://YOUR-REVIEWED-STAGING-RELAY.workers.dev --device-id YOUR-DEVICE-ID
-```
-
-To test DCR callback compatibility explicitly, add:
-
-```powershell
---register-client --callback https://chatgpt.com/connector_platform_oauth_redirect
-```
-
-The optional DCR check creates one disposable public OAuth client, starts but does not complete login, requests no token, and executes no MCP tool. Use it sparingly. Never disable Cloudflare Access, weaken resource binding, expose a bearer token, or create an unauthenticated fallback to make the connection appear healthy.
+If a connection is shown as Connected but calls fail, verify the actual
+catalog and read-only call, the correct target, local Agent and current
+permissions. Refresh/reconnect through supported ChatGPT controls when
+needed. See [remote diagnostics](remote-device-troubleshooting.md).

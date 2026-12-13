@@ -1,5 +1,7 @@
 # UDB host mailbox performance and safety (separate change)
 
+> **Historical engineering record — not a current runbook or performance guarantee.** Original dates, experiments and observations are retained. For current behavior and release gates, see [current source and release status](current-version.md) and [documentation index](README.md).
+
 > This document is **not the authoritative 100-step per-tool UDB roadmap**.
 > This draft originally used an incorrect step range. The user established
 > a separate 100-optimization roadmap that has reached step 40.

@@ -1,5 +1,7 @@
 # Repository security enforcement
 
+> **0.17 source reference.** Verify the installed build, actual tool schemas, permissions and deployed services independently. [current source and release status](current-version.md).
+
 This document separates **repository-controlled review routing** from
 **GitHub administrator settings**. A CODEOWNERS file does not itself block
 merges. The default-branch ruleset must explicitly require pull requests,

@@ -1,6 +1,6 @@
 # Compact local controls
 
-> **UDB 0.17.0 candidate:** The full Orbit workspace opens by default, with optional Quick Controls. Verify the installed executable and relay separately. See [version/status](current-version.md).
+> **0.17 candidate source.** Orbit Desktop opens by default. Quick Controls are optional; installed builds and deployed relays must be verified separately. See [version/status](current-version.md).
 
 Launch with `udb gui`. The full workspace opens and registers a UDB tray icon
 when Windows provides a system tray. Open Quick Controls from the workspace or

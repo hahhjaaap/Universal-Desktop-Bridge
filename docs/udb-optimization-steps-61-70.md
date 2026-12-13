@@ -1,5 +1,7 @@
 # UDB optimization program — implementation proposal 61–70
 
+> **Historical engineering record — not a current runbook or performance guarantee.** Original dates, experiments and observations are retained. For current behavior and release gates, see [current source and release status](current-version.md) and [documentation index](README.md).
+
 > **Scope:** host session, owned browser, captured-image cache, file transfer
 > and virtual pointer. These steps belong to the proposed 100-step inventory
 > in [PR #194](https://github.com/hahhjaaap/Universal-Desktop-Bridge/pull/194).

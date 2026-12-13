@@ -1,5 +1,7 @@
 # WS14 execution feature audit
 
+> **Historical engineering record — not a current runbook or performance guarantee.** Original dates, experiments and observations are retained. For current behavior and release gates, see [current source and release status](../current-version.md) and [documentation index](../README.md).
+
 The source baseline is `6b46d8322b93b56c8ab26a0b49af24d1f51f6880`. This is a source review with an isolated dependency-injected contract test. No real desktop input, browser session, relay, Windows grant, or owner configuration was exercised.
 
 | Severity | Finding | Evidence |

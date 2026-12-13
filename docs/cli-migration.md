@@ -1,9 +1,6 @@
 # UDB command-line simplification and safe migration
 
-> Status: merged into `main` via PR #167 on 2026-11-13. This is **not** an
-> installed or published Windows release. Check `udb version --json` before relying on new commands.
-> This document does not authorize updating Windows, pairing devices, deploying
-> Cloudflare Workers, merging into main, or changing any owner permission.
+> **Current CLI compatibility reference; 0.17 candidate source.** The original simplification merged in PR #167. Verify installed commands and release identity independently. See [current version](current-version.md).
 
 ## Everyday usage
 

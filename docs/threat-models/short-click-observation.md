@@ -1,5 +1,7 @@
 # Short and terminal click observation (PRs #233 and #243)
 
+> **Security design reference.** Retains the original threat boundaries; verify implementation and acceptance against [current source and release status](../current-version.md). No authorization or deployed-state claim.
+
 Caller opt-in can shorten the click navigation observation window when accompanied by a post-action read. The batch path admits this option only on its final click and retains the batch receipt. This trades additional observation time for lower latency with bounded evidence (`src/udb/browser_actions.py:65–81`, `src/udb/browser_batch.py:67–94,139–177`).
 
 | Question | Evidence and risk |

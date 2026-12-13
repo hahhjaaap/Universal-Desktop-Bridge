@@ -1,5 +1,7 @@
 # Branch inventory
 
+> **Historical engineering record — not a current runbook or performance guarantee.** Original dates, experiments and observations are retained. For current behavior and release gates, see [current source and release status](../current-version.md) and [documentation index](../README.md).
+
 The snapshot lists all 33 non-`main` branches returned by GitHub on 2026-11-19 before this inventory draft was created. Last commit dates are Git committer dates. An exact tip counts as merged into `main` when it is an ancestor of `6b46d8322b93b56c8ab26a0b49af24d1f51f6880`. A squash or rebase can incorporate an equivalent change without preserving the original tip, so the ancestry result alone cannot authorize deletion. PR evidence is matched by exact head SHA. No branch or tag was changed for this audit.
 
 | Branch | Last commit | Tip | Exact tip on main | Matching PR | Owner decision |

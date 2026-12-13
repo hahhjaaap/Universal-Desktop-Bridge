@@ -1,6 +1,6 @@
 # Owner → tenant → device → read capability: security boundary (P0-A)
 
-> **UDB 0.12.0 docs review (2026-11-13):** **Opt-in/staging evidence.** Code, tests and staging results do not imply production access, current grants or end-to-end ChatGPT connectivity. See [version/status](current-version.md).
+> **0.17 source reference.** Verify the installed build, actual tool schemas, permissions and deployed services independently. [current source and release status](current-version.md).
 
 **Status:** Source-level optional policy for a *controlled, invite-only pilot*.
 It is not a user registration service, automated ownership proof, complete

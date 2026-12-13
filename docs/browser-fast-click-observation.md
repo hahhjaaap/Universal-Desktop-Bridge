@@ -1,5 +1,7 @@
 # Browser click latency: bounded navigation observation
 
+> **Historical engineering record — not a current runbook or performance guarantee.** Original dates, experiments and observations are retained. For current behavior and release gates, see [current source and release status](current-version.md) and [documentation index](README.md).
+
 ## Motivation
 
 A UDB-owned Chrome click currently waits as long as **1000 ms** to detect

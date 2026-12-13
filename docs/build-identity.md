@@ -1,6 +1,6 @@
 # Identify the running UDB build
 
-> **Docs reviewed 2026-11-13 — UDB 0.12.0:** **Current source guidance.** Applies to UDB 0.12.0 source; Windows installations and Cloudflare deployment may use independent revisions. Check [current-version.md](current-version.md) and the installed `udb --version` before using commands.
+> **0.17 source reference.** Verify the installed build, actual tool schemas, permissions and deployed services independently. [current source and release status](current-version.md).
 
 `udb --version` remains the plain semantic version for compatibility with
 installers and existing scripts. Use `udb version --json` for the build identity,

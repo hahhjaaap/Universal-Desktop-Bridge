@@ -1,5 +1,7 @@
 # Đăng ký UDB máy mới không cần mã mời (Private Enrollment)
 
+> **Operator-only / opt-in reference.** Historical staging settings and results are not current deployment evidence. Reconfirm the exact environment and owner approval before actions. [current source and release status](current-version.md).
+
 > **Luồng legacy/compatibility:** với cài đặt mới, dùng `udb setup` và
 > [hướng dẫn automatic setup](automatic-setup.md). `udb connect --enroll`
 > bên dưới được giữ cho quy trình quản trị cũ; không dùng thay cho setup mới.

@@ -1,5 +1,7 @@
 # Visual frame verification (PR #232)
 
+> **Security design reference.** Retains the original threat boundaries; verify implementation and acceptance against [current source and release status](../current-version.md). No authorization or deployed-state claim.
+
 An opt-in frame guard ties visible pixels, bounds and window identity to an observation ID. It is a snapshot of the physical desktop and cannot prove that an application will acknowledge an input (`src/udb/computer_desktop.py:1523–1573`).
 
 | Question | Evidence and risk |

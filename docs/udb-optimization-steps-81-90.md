@@ -1,5 +1,7 @@
 # UDB 100-step optimization roadmap — implementation group 81–90
 
+> **Historical engineering record — not a current runbook or performance guarantee.** Original dates, experiments and observations are retained. For current behavior and release gates, see [current source and release status](current-version.md) and [documentation index](README.md).
+
 **State:** code and regression tests proposed; CI and merge pending.
 This follows the per-tool inventory in [PR #194](https://github.com/hahhjaaap/Universal-Desktop-Bridge/pull/194).
 Historical steps 31–40 have not been independently reconciled.

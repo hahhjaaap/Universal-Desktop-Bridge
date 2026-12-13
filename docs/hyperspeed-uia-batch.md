@@ -1,5 +1,7 @@
 # HyperSpeed — UI Automation reuse inside a desktop batch
 
+> **Historical engineering record — not a current runbook or performance guarantee.** Original dates, experiments and observations are retained. For current behavior and release gates, see [current source and release status](current-version.md) and [documentation index](README.md).
+
 ## Optimization scope
 
 A single `computer_desktop(action="batch")` containing **at least two**

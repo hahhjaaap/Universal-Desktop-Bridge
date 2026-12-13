@@ -1,5 +1,7 @@
 # UDB 100-step roadmap — proposed optimizations 91–100
 
+> **Historical engineering record — not a current runbook or performance guarantee.** Original dates, experiments and observations are retained. For current behavior and release gates, see [current source and release status](current-version.md) and [documentation index](README.md).
+
 This is the **last implementation batch** in the proposed [100-step inventory PR #194](https://github.com/hahhjaaap/Universal-Desktop-Bridge/pull/194). Historical steps 31–40 still require independent audit before claiming 100 merged/verified steps. These changes are isolated source changes; no Windows machine, credentials, deployment, or release was changed.
 
 | Step | Tool / workflow | Narrow source improvement | Mandatory invariants |

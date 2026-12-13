@@ -1,5 +1,7 @@
 # Chrome performance: reuse the first owned tab
 
+> **Historical engineering record — not a current runbook or performance guarantee.** Original dates, experiments and observations are retained. For current behavior and release gates, see [current source and release status](current-version.md) and [documentation index](README.md).
+
 ## Confirmed overhead in the existing launch path
 
 The current UDB-owned Chrome command starts with `about:blank`. When

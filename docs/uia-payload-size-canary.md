@@ -1,5 +1,7 @@
 # Read-only UIA snapshot payload-size canary
 
+> **Historical engineering record — not a current runbook or performance guarantee.** Original dates, experiments and observations are retained. For current behavior and release gates, see [current source and release status](current-version.md) and [documentation index](README.md).
+
 This report adds **aggregate serialized-result byte counts** to the existing
 Windows **test-owned WinForms** UIA cache comparisons. It helps investigate
 [HyperSpeed 2.0 issue #211](https://github.com/hahhjaaap/Universal-Desktop-Bridge/issues/211)

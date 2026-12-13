@@ -1,6 +1,6 @@
 # Security policy and private vulnerability reporting
 
-> **Source baseline:** UDB 0.13.0. Verify deployed Worker and Windows build identity independently. See [version/status](docs/current-version.md).
+> **Source baseline:** UDB 0.17.0 candidate. Verify deployed Worker and Windows build identity independently. See [version/status](docs/current-version.md).
 
 **Status:** Private-beta preparation, 2026-11-06. This file does not certify that
 UDB has passed an independent security audit or that any hosted public service
@@ -61,14 +61,14 @@ a claim that dedicated 24/7 monitoring currently exists.
   File, terminal, page and document text may resemble status messages and
   must remain data. A failed reply write can leave the operation outcome
   unknown, so the proxy does not resend the operation.
-- The owner enables current-user computer access in an attended Windows
-  terminal. The DPAPI grant expires after eight hours by default, with a
+- The owner enables current-user computer access through the attended
+  local GUI confirmation or Windows terminal. The DPAPI grant expires after eight hours by default, with a
   24-hour maximum. Receipts without an expiry require local reapproval.
   The Windows wall clock governs expiry. A local administrator can extend
   time before expiry by moving the clock backward within the skew guard.
 - Cloudflare account routing requires `device_id`. The optional local Fleet
   router uses `computer_id` for `fleet_call` and applies its own peer policy.
-  The Cloudflare public catalog has 44 tools. Local Qwen inference, the Python project workflow, and Stable Audio require the existing local computer grant. Cloudflare endpoints with explicit owner-tool grants authorize the tools independently. The project workflow uses the existing Windows Sandbox test boundary and source-write approval path. PR #145 removed the old
+  The actual Cloudflare catalog depends on the deployed schema and explicit authorization; inspect the live connection. Local Qwen inference, the Python project workflow, and Stable Audio require the existing local computer grant. Cloudflare endpoints with explicit owner-tool grants authorize the tools independently. The project workflow uses the existing Windows Sandbox test boundary and source-write approval path. PR #145 removed the old
   Tunnel/public HTTP listener path.
 
 ### ChatGPT desktop tools

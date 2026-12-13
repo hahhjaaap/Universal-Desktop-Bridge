@@ -31,24 +31,29 @@ def family_annotations(group):
 
 def compact_schema(schema):
     """Drop redundant annotations, preserving fields and validation constraints."""
-    schema = copy.deepcopy(schema)
+    return _compact(copy.deepcopy(schema))
+
+
+def _compact(schema):
     schema.pop("title", None)
     if schema.get("default") == "":
         schema.pop("default")
     for keyword in ("properties", "$defs"):
         if keyword in schema:
-            schema[keyword] = {k: compact_schema(v) for k, v in schema[keyword].items()}
+            schema[keyword] = {k: _compact(v) for k, v in schema[keyword].items()}
     for keyword in ("items", "additionalProperties"):
         if isinstance(schema.get(keyword), dict):
-            schema[keyword] = compact_schema(schema[keyword])
+            schema[keyword] = _compact(schema[keyword])
     for keyword in ("oneOf", "anyOf", "allOf"):
         if keyword in schema:
-            schema[keyword] = [compact_schema(v) for v in schema[keyword]]
+            schema[keyword] = [_compact(v) for v in schema[keyword]]
     return schema
 
 
 def consolidate_families(tools, routes):
-    catalog = {tool["name"]: copy.deepcopy(tool) for tool in tools}
+    # public_catalog already owns this inventory. Index it once and never
+    # modify source schemas while constructing independent action branches.
+    catalog = {tool["name"]: tool for tool in tools}
     for group in FAMILIES:
         name = group["name"]
         actions = {a: t for a, t in group["actions"].items() if t in catalog}

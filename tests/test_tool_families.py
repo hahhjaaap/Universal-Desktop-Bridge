@@ -206,3 +206,30 @@ def test_compaction_preserves_real_fields_named_title():
         "properties": {"title": {"title": "Title", "type": "string"}},
     }
     assert compact_schema(schema) == {"properties": {"title": {"type": "string"}}}
+
+
+def test_nested_schema_edits_do_not_leak_to_backend_or_next_catalog():
+    backend = object()
+    tools = [
+        dict(
+            name="file_list",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "path": {"title": "Path", "type": "string", "enum": ["project"]}
+                },
+            },
+        )
+    ]
+    original = copy.deepcopy(tools)
+
+    def build():
+        return surface.public_catalog(tools, {"file_list": backend})[0]["inputSchema"][
+            "oneOf"
+        ][0]["properties"]["params"]["properties"]["path"]
+
+    first = build()
+    assert "title" not in first
+    first["enum"].clear()
+    assert build()["enum"] == ["project"]
+    assert tools == original

@@ -1,5 +1,7 @@
 # UDB Connect — legacy one-time setup design
 
+> **Historical engineering record — not a current runbook or performance guarantee.** Original dates, experiments and observations are retained. For current behavior and release gates, see [current source and release status](current-version.md) and [documentation index](README.md).
+
 > **Historical compatibility note:** this document describes the earlier
 > `udb connect` / invitation design, not the current first-run procedure.
 > For new devices use [automatic setup](automatic-setup.md). For the opt-in

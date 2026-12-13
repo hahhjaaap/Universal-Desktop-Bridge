@@ -1,17 +1,16 @@
 # Compact local controls
 
-> **UDB 0.12.0 docs review (2026-11-13):** **Current UDB 0.12.0 source guidance.** Verify the installed executable, Cloudflare Worker, OAuth and owner grants separately; source changes do not update them. See [version/status](current-version.md).
+> **0.17 candidate source.** Orbit Desktop opens by default. Quick Controls are optional; installed builds and deployed relays must be verified separately. See [version/status](current-version.md).
 
-Launch with `udb gui`. When Windows provides a system tray, the GUI opens a small
-control panel and registers a UDB tray icon. Click that icon to reopen controls;
-its menu also offers pause, background-session closure and **Thoát UDB**.
+Launch with `udb gui`. The full workspace opens and registers a UDB tray icon
+when Windows provides a system tray. Open Quick Controls from the workspace or
+tray; the tray menu also offers pause, background-session closure and **Thoát UDB**.
 
-The full manager remains available from **Mở UDB đầy đủ** for projects,
-local permissions, reviews and configuration. Its **Thu gọn** button returns
-to the small panel. If a system tray is unavailable, the full manager opens
-first; closing the compact panel returns to it.
+Use **Mở UDB đầy đủ** to return to Orbit Desktop for local permissions,
+configuration and advanced project tools. Closing the compact panel without
+a system tray returns to the full window.
 
-**Source GUI on UDB v0.12.x (verify your installed `udb --version`):** The full manager
+**Retained advanced manager (historical navigation):** The six-page manager
 has a collapsible **200 px → 72 px** left sidebar with stable accessible route
 names and tooltips. Under **Kết nối → Giao diện ứng dụng**, choose
 **Theo hệ thống Windows**, **Sáng**, or **Tối**. The choice is a local
@@ -57,9 +56,10 @@ plan. A failed log read is shown as unknown and does not block local pause.
 The windowless `udb start` workflow remains available without a GUI or tray.
 The GUI and windowless manager share one runtime lease: a second runtime is not
 started beside an existing one. If UDB is already running windowless, `udb gui`
-explains that mode. To switch, explicitly stop it with `udb stop`, then run
-`udb gui`; stopping closes its existing owned sessions. The GUI does not attach
-to or silently restart a running windowless manager.
+offers an attended handoff. Confirm **Open UDB** only if stopping its owned
+sessions is acceptable; otherwise choose **Keep running**. A failed or uncertain
+stop does not release the runtime lease. The CLI alternative is an explicit
+`udb stop`, then `udb gui`. The GUI never silently restarts a windowless manager.
 
 Qt tests use disposable owner state and cover pause failures, busy/failed exit,
 tray fallback, concurrent activity, slow/failed log reads and literal metadata.

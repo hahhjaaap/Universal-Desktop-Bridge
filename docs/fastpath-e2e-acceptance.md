@@ -1,5 +1,7 @@
 # FastPath end-to-end acceptance
 
+> **0.17 source reference.** Verify the installed build, actual tool schemas, permissions and deployed services independently. [current source and release status](current-version.md).
+
 Use an isolated Windows 10/11 staging device and Cloudflare connection with an
 attended owner grant for UDB's owned browser. Use disposable browser profiles
 and a staging HTTPS origin. Keep the active installation, primary pairing, and

@@ -42,7 +42,7 @@ separate verification.
 `udb.catalog` translates/consolidates public tool schemas and `udb.registry`
 publishes them. `tool_families.json` is shared with the Cloudflare gateway for
 action-to-original-operation mapping. Family routing precedes the existing
-permission/resource checks. The Cloudflare Fleet catalog has 41 public tools.
+permission/resource checks. The Fleet catalog is derived from the current Windows public schemas and adds explicit target selection. Check generated schemas and actual authorized discovery rather than a historical tool count.
 Legacy backend aliases remain available where explicitly permitted. See [tool families](docs/tool-families.md). The companion's `dispatch.validate_catalog()` rejects schema
 names that lack a handler, unexpected handlers and duplicate schemas.
 `udb.proxy` owns backend routing, concurrency and response normalization.
@@ -176,40 +176,29 @@ provision new peers or replace Cloudflare Account Fleet.
 
 ## GUI state versus security state
 
-The **Bảo vệ** page also reads `computer_access.summary(agent)` to
-display whether an optional broad current-user Windows grant is usable.
-This is a **read-only** status: it does not invoke `enable_local` or
-`revoke_local`. Broad computer access is unsandboxed and can bypass
-project-scoped protected-path boundaries using the current user's Windows
-permissions. Failed status refreshes display `Chưa xác minh` rather than
-claiming a known security state.
+Orbit Desktop is the 0.17 default local workspace. The five pages share
+the DesktopController in desktop.py; workspace_window.py, bridge_style.py
+and ui_theme.py provide navigation, presentation and settings. Quick Controls,
+setup_gui.py and the retained advanced manager use the same local owner
+runtime rather than creating parallel managers.
 
-The additional read-only security posture panel derives approval counts
-from `pending_local()`, input pause from `desktop_control.paused()`, and
-scoped source-auto permissions from `source_autonomy_projects()`. Pure
-`ui_security` presentation helpers map invalid/missing values to an
-unverified, neutral state; each failed local poll clears its corresponding
-display. No permission setter, remote confirmation, or new access-control
-endpoint is introduced.
+Settings persist allow-listed language, appearance, motion and reconnect
+preferences; failed writes restore the saved choice. autostart.py manages
+a verified per-user startup helper. Fresh packaged profiles default to full
+GUI at sign-in with opt-out; existing/custom entries remain preserved.
+A headless-to-GUI handoff requires attended confirmation and a verified
+graceful stop before claiming the runtime lease.
 
-The GUI **observes and presents** backend state. Its Qt paint, sidebar,
-appearance and focus components do not authorize file writes, launch arbitrary
-programs or enable full-computer access. Owner approvals and protected-path
-checks remain in the core/host policy layer; backend authorization is required
-even if a GUI button is enabled. Conversely, a running **Cloud Agent** indicator is not end-to-end proof that ChatGPT has discovered UDB's tools.
+A Cloud Agent process and recent authenticated MCP proof are separate.
+GUI presentation cannot manufacture an OAuth session or grant access.
+Permissions invokes the attended local authorization/revocation path;
+the broad current-user computer grant is unsandboxed and bounded by
+the existing Windows owner policy. The advanced read-only posture views
+and operation-specific approval dialogs are retained.
 
-The 200 px/72 px navigation preference is per window and not persisted.
-The theme preference is persisted to bounded local `gui.json`, applying
-the Qt/Windows system color scheme at launch and when supported Qt system
-color-scheme change events arrive. Unavailable signal backends use startup detection;
-the remaining system-theme and accessibility QA is documented in
-[Desktop GUI guide](docs/gui-user-guide.md).
-
-The enterprise UX roadmap and threat model live in
-[docs/gui-enterprise-roadmap.md](docs/gui-enterprise-roadmap.md).
-Theme foundation and compact navigation are implemented in source; dashboard
-redesign, advanced security center, multi-device routing and signed publishing
-remain separate development tasks, **not current release guarantees**.
+Native Rust acceleration remains behind Python policy, lifecycle and
+permission checks. It accelerates bounded operations, not model reasoning
+or all remote requests. See [desktop GUI guide](docs/gui-user-guide.md).
 
 ## Where new code belongs
 
@@ -229,16 +218,18 @@ remain separate development tasks, **not current release guarantees**.
    The import check guards all canonical modules against eager import cycles;
    it intentionally does not treat deferred function-local imports as cycles.
 
-## Source and distribution compatibility (2026-11-13)
+## Source and distribution compatibility
 
-The local version remains **0.12.0** even after PRs updating PySide6-Essentials
-(6.12.0), removing the unreachable OpenAI Tunnel enrollment wizard and
-stabilizing the Windows Qt CI test-process teardown. These changes are
-**source-only** until an approved Windows release is built and installed.
-The published v0.12.0 ZIP predates them. GitHub currently has no enforced
-`main` ruleset; the release workflow refuses to publish until protection is
-configured and verified (issue #147). Remaining old-installation Tunnel
-migration and rollback acceptance is tracked in issue #162.
+Source version 0.17.0 includes the merged Orbit Desktop, first-run setup,
+account-route preferences and native game hot-path improvements. Published
+Windows releases, deployed Workers, OAuth, client catalogs and installed
+builds remain independently versioned. See [current version](docs/current-version.md)
+and [release acceptance](docs/release-017-acceptance.md).
+
+The owner-triggered manual publication workflow requires exact-main push
+CI and reviewed external acceptance, followed by package/installer checks
+and asset provenance verification. Confirm current repository protection
+through GitHub; never infer it from an old audit snapshot.
 
 ## Compatibility and safety
 

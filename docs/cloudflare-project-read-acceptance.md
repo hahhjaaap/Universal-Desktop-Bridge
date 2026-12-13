@@ -1,6 +1,6 @@
 # Project reads through Cloudflare: deployment and acceptance
 
-> **Docs reviewed 2026-11-13 — UDB 0.12.0:** **Staging/opt-in scope.** Features and grants described below are not enabled for arbitrary devices and are not proof of a live ChatGPT connection. Check [current-version.md](current-version.md) and the installed `udb --version` before using commands.
+> **Operator-only / opt-in reference.** Historical staging settings and results are not current deployment evidence. Reconfirm the exact environment and owner approval before actions. [current source and release status](current-version.md).
 
 This runbook is for the account/device owner. A merged PR, public health response,
 local stdio test or simulated Worker test does not establish ChatGPT end-to-end access.

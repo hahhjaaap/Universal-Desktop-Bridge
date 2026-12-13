@@ -1,5 +1,7 @@
 # Batch-scoped UIA helper (PR #228)
 
+> **Security design reference.** Retains the original threat boundaries; verify implementation and acceptance against [current source and release status](../current-version.md). No authorization or deployed-state claim.
+
 The desktop batch validates its complete plan before running. When at least two eligible UIA actions need it, one helper lives for the batch and is closed in a finally block. The opt-in persistent mode has a separate longer lifetime. The subprocess runs in the owner's interactive Windows context (`src/udb/computer_desktop.py:1072–1081,1155–1249`).
 
 | Question | Evidence and risk |

@@ -1,4 +1,6 @@
-# Automatic private Windows setup
+# Attended device setup and ChatGPT authorization
+
+> **0.17 candidate source; operator provisioning required.** Device enrollment, ChatGPT OAuth, and Windows owner consent are independent. [current source and release status](current-version.md).
 
 Open UDB from Start or double-click the standalone EXE. Choose **Connect**.
 Use **ChatGPT setup** to resume. The wizard uses English or Vietnamese.
@@ -36,8 +38,9 @@ URL in PowerShell. Existing advanced pairing/connect commands remain supported.
    explicitly permits this owner to read only bridge status through MCP. It
    grants no Windows terminal, desktop, project or file permission.
 3. UDB stores the device token in Windows Credential Manager, reuses or starts
-   its local support process and Cloud Agent, and offers Windows sign-in startup
-   once. Declining is remembered. Existing startup configuration is preserved.
+   its local support process and Cloud Agent, and initializes the new packaged profile's full-GUI sign-in preference
+   with a disclosed opt-out. Declining is remembered; existing startup choices
+   are preserved. Reconnect is separately configured.
 4. Choose **Copy MCP address** and **Open ChatGPT** for a first connection. Add a custom
    MCP server once, paste that URL in ChatGPT, and personally approve OAuth.
    If account Fleet is enabled, this is the shared `/v1/account/mcp` URL; use
@@ -50,7 +53,7 @@ URL in PowerShell. Existing advanced pairing/connect commands remain supported.
    selected `device_id`. Static tool discovery, an open browser, Agent online
    and device-token diagnostics are insufficient evidence.
 6. On an opted-in Fleet staging relay, the account MCP endpoint publishes the
-   versioned 40-tool catalog even when every Windows device is offline.
+   versioned, derived Fleet tool catalog even when every Windows device is offline.
    `list_devices` remains available; a call targeting an offline device returns
    an explicit offline error. Discovery does not grant execution. Each operation
    still checks the selected device's ownership, online state and current Windows

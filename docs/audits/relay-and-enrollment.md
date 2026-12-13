@@ -1,5 +1,7 @@
 # WS13 relay and enrollment audit
 
+> **Historical engineering record — not a current runbook or performance guarantee.** Original dates, experiments and observations are retained. For current behavior and release gates, see [current source and release status](../current-version.md) and [documentation index](../README.md).
+
 Scope is source at `6b46d8322b93b56c8ab26a0b49af24d1f51f6880`. This was a read-only audit. Deployment bindings, live Cloudflare settings, issued tokens, and Windows grants were outside the evidence.
 
 | Severity | Finding | Evidence and disposition |

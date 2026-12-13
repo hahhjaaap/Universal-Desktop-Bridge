@@ -1,6 +1,8 @@
 # Verify a Windows release
 
-The v0.14.0 publication workflow is **manual-only** and requires owner review of
+> **Release verification, not publication authorization.** Select an existing published tag, verify the installer before executing it, and keep that exact version pinned. [current source and release status](current-version.md).
+
+The current publication workflow is **manual-only** and requires owner review of
 paired Windows upgrade/rollback and end-to-end acceptance evidence. It first
 checks the exact `main` revision's required push CI, builds and tests the
 Windows package, and stages three validated assets:
@@ -24,11 +26,12 @@ not install or redistribute its assets until the issue is resolved.
 ## Verify downloaded assets
 
 Use a current GitHub CLI with `gh attestation` support. For example, after
-the owner has actually published `v0.14.0`, use PowerShell:
+select the already published baseline `v0.16.0`. Use PowerShell in an empty
+download directory with a current GitHub CLI:
 
 ```powershell
 $repo = "hahhjaaap/Universal-Desktop-Bridge"
-$tag = "v0.14.0"
+$tag = "v0.16.0"
 $sourceSha = gh api "repos/$repo/git/ref/tags/$tag" --jq '.object.sha'
 if ($LASTEXITCODE -ne 0 -or $sourceSha -notmatch '^[a-f0-9]{40}$') {
     throw "Cannot verify the release tag source revision."
@@ -67,3 +70,18 @@ Authenticode signer separately for a signed distribution. See
 The remaining real-device release requirements and manual review are documented
 in [the version/acceptance matrix](current-version.md) and
 [FastPath end-to-end acceptance](fastpath-e2e-acceptance.md).
+
+## Install the verified tag
+
+After all checks above pass, review the downloaded installer and use the
+verified tag's feed. In the attended owner terminal, run:
+
+```powershell
+$feed = "https://github.com/$repo/releases/download/$tag"
+.\install.ps1 -FeedUrl $feed
+```
+
+Do not pipe an unreviewed network response directly into an interpreter.
+The installer verifies archive consistency; it does not substitute for your
+prior provenance and publisher checks. Stop if Windows or organizational
+policy rejects the package. Do not disable security protections to install.

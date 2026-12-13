@@ -1,6 +1,6 @@
 # Windows release trust and signing
 
-The v0.14.0 workflow verifies SHA-256 checksums and GitHub build provenance. Authenticode signing infrastructure is still required for a signed Windows edition. See the [source and published version matrix](current-version.md).
+The current owner-triggered release workflow verifies SHA-256 checksums and GitHub build provenance. Authenticode signing infrastructure is still required for a signed Windows edition. See the [source and published version matrix](current-version.md).
 
 ## Implemented verification capability
 

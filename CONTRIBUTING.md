@@ -1,6 +1,6 @@
 # Contributing to Universal Desktop Bridge
 
-> **UDB 0.12.0 documentation review (2026-11-13):** Current source targets UDB 0.12.0; installed Windows releases and deployed Cloudflare services must be verified independently. See [version/status](docs/current-version.md).
+> **0.17 source reference.** Verify the installed build, actual tool schemas, permissions and deployed services independently. [current source and release status](docs/current-version.md).
 
 UDB is a Windows-first, owner-authorized MCP bridge. Contributions are
 welcome when they preserve existing tools, device boundaries and reproducible

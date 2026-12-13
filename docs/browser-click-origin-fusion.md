@@ -1,5 +1,7 @@
 # Click hot path: fuse origin observation into locator probe
 
+> **Historical engineering record — not a current runbook or performance guarantee.** Original dates, experiments and observations are retained. For current behavior and release gates, see [current source and release status](current-version.md) and [documentation index](README.md).
+
 ## Before
 
 An owned-browser click made two sequential `Runtime.evaluate` requests

@@ -1,5 +1,7 @@
 # Local Stable Audio API
 
+> **0.17 source reference.** Verify the installed build, actual tool schemas, permissions and deployed services independently. [current source and release status](current-version.md).
+
 UDB exposes Stable Audio 3 Medium as the owner-gated local_audio tool. The
 ComfyUI process is started by the Windows owner, outside UDB's 4 GiB job limit.
 The bridge connects only to 127.0.0.1:8190; do not expose the ComfyUI port to

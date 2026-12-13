@@ -1,5 +1,7 @@
 # UDB end-to-end stage trace analysis
 
+> **Historical engineering record — not a current runbook or performance guarantee.** Original dates, experiments and observations are retained. For current behavior and release gates, see [current source and release status](current-version.md) and [documentation index](README.md).
+
 This report helps locate time spent in the local UDB portion of a ChatGPT →
 Cloudflare → Windows request. It groups the existing opt-in, payload-free
 trace events by operation/phase and correlates the same JSON-RPC call across

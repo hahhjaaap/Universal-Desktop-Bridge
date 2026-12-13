@@ -1,6 +1,6 @@
 # Staging gateway: source and deployment
 
-> **UDB 0.12.0 documentation review (2026-11-13):** Staging/opt-in instructions do not change live Worker, OAuth, owner permissions or secrets. See [version/status](../docs/current-version.md).
+> **Operator-only / opt-in reference.** Historical staging settings and results are not current deployment evidence. Reconfirm the exact environment and owner approval before actions. [current source and release status](../docs/current-version.md).
 
 This staging runbook targets the historical Worker named
 `udb-private-relay-staging`; the earlier `udb-private-relay` Worker was
@@ -43,8 +43,9 @@ reviewed command includes `--keep-vars --strict` to protect remote settings.
 
 ## Security boundaries
 
-The local source catalog currently enumerates 40 public names (67 native handlers retained), as verified
-by source registry tests; check `udb tools` for the installed build. A
+The local source catalog is derived from the native/companion schemas;
+check `udb tools` for the installed build and validate the generated Fleet
+schemas with `python tools/export_fleet_catalog.py --check`. A
 Cloudflare connection normally discovers **only the explicitly granted
 subset**, never the full catalog by default. Catalog visibility is not
 authorization. New [tool families](../docs/tool-families.md) retain the original

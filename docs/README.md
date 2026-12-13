@@ -1,78 +1,126 @@
-# UDB documentation index — source 0.16.0
+# UDB documentation — source 0.17.0
 
-See the [current version matrix](current-version.md) for the release candidate, published Windows build, and acceptance requirements.
+The user-facing guides below describe the candidate source. Published Windows
+builds, installed executables, relay deployment, ChatGPT OAuth and local
+permissions must be checked separately. Start with the version matrix.
 
-## Setup and opt-in multi-device candidate
+The historical engineering records preserve their original evidence and
+are not current setup instructions. Operator references require an explicitly
+approved environment; no document authorizes a production deployment.
 
-- [Automatic Windows setup and recovery](automatic-setup.md) — `udb setup`,
-  owner approval, Credential Manager recovery, autostart and authenticated MCP proof.
-- [Account Fleet MCP](account-fleet-mcp.md) — opt-in shared `/v1/account/mcp`
-  endpoint, explicit per-call `device_id`, catalog and rollout gates. Not deployed.
-- [Pairing checklist (Vietnamese)](pairing-checklist-vi.md) — owner and operator
-  steps, exact endpoint selection, permission boundaries and rollback.
-- [Legacy private enrollment command](private-device-enrollment-vi.md) —
-  compatibility-only `udb connect --enroll` procedure.
+## Start here
 
-## Windows installation and setup
+- [Attended device setup and ChatGPT authorization](automatic-setup.md)
+- [Connect UDB to ChatGPT](chatgpt-plugin-setup.md)
+- [Compact local controls](compact-controls.md)
+- [Current UDB source and Windows release](current-version.md)
+- [Orbit Desktop — local Windows GUI](gui-user-guide.md)
+- [Checklist thiết lập UDB ↔ Cloudflare ↔ ChatGPT](pairing-checklist-vi.md)
+- [Troubleshoot UDB connections](remote-device-troubleshooting.md)
+- [Hướng dẫn cài đặt và kết nối UDB](standalone-quickstart-vi.md)
 
-- [Version and support matrix](current-version.md) — source versus published EXE,
-  open migration/security work and release gating
-- [Windows Cloudflare quickstart (Vietnamese)](standalone-quickstart-vi.md)
-- [Device pairing and ChatGPT verification](pairing-checklist-vi.md)
-- [GUI user guide](gui-user-guide.md) and [compact controls](compact-controls.md)
-- [Remote troubleshooting](remote-device-troubleshooting.md)
-- [Windows control tools](windows-control-tools.md), [Windows workflows](windows-workflows.md)
-- [Accounting XLSX review](accounting-worktools.md), [build identity](build-identity.md)
-- [Security policy](../SECURITY.md) and [release notes](release-notes.md)
+## Tools and user workflows
 
-## Current maintenance boundaries
+- [Accounting-first Work Tools (UDB spreadsheet)](accounting-worktools.md)
+- [Identify the running UDB build](build-identity.md)
+- [UDB command-line simplification and safe migration](cli-migration.md)
+- [UDB: multi-window desktop workflows with verified identity](desktop-multiwindow-workflows.md)
+- [Host Desktop FastPath — owner-controlled Windows workflow (experimental)](host-desktop-fastpath.md)
+- [Local AI (PolyStrata)](local-ai.md)
+- [Local Stable Audio API](local-audio.md)
+- [Compact tool families and compatibility](tool-families.md)
+- [Windows control tools](windows-control-tools.md)
+- [Browser and Windows workflows](windows-workflows.md)
+- [ChatGPT Common Room](../examples/chatgpt-workspace/README.md)
 
-- [Branch protection / release safety issue #147](https://github.com/hahhjaaap/Universal-Desktop-Bridge/issues/147):
-  historical release safety investigation. See [current release verification](release-security.md).
-- [Tunnel migration / rollback issue #162](https://github.com/hahhjaaap/Universal-Desktop-Bridge/issues/162):
-  public Tunnel onboarding is retired; referenced internal compatibility paths
-  and previously installed Windows releases have not been bulk-deleted.
-- Developer CI for Windows runs `tools/run_windows_pytest.py` to clean up
-  test-only Qt resources without overriding failure exit codes.
-- [GitHub merged-branch cleanup](../.github/workflows/prune-merged-branches.yml)
-  keeps `main`, backup/release/protected refs and active PR branches untouched.
-  After review and merge, use **Actions → Prune merged feature branches safely
-  → Run workflow** with `apply=false` first to preview old merged refs. To
-  actually prune only verified unchanged heads, set `apply=true` and enter
-  `PRUNE-MERGED-BRANCHES`. Future merged PR heads are checked one at a time
-  for safe automatic deletion. This does **not** rewrite commits/tags, erase
-  published releases or purge GitHub's historical PR records.
+## Release, security and maintenance
 
-## Controlled staging and security review (not production enablement)
+- [UDB architecture and module ownership](../ARCHITECTURE.md)
+- [Contributing to Universal Desktop Bridge](../CONTRIBUTING.md)
+- [UDB data-flow and privacy disclosure](../PRIVACY.md)
+- [Security policy and private vulnerability reporting](../SECURITY.md)
+- [FastPath end-to-end acceptance](fastpath-e2e-acceptance.md)
+- [Owner maintenance checklist](maintainers.md)
+- [UDB 0.17.0 release acceptance checklist](release-017-acceptance.md)
+- [UDB 0.17.0 Windows release notes](release-notes.md)
+- [Windows release trust and signing](release-security.md)
+- [Verify a Windows release](release.md)
+- [Repository security enforcement](repository-security.md)
 
-- [Cloudflare staging operations](../cloudflare/STAGING-OPERATIONS.md)
-- [Project-read acceptance](cloudflare-project-read-acceptance.md)
-- [Access Managed OAuth](cloudflare-access-managed-oauth.md)
-- [Device isolation](owner-device-isolation.md)
-- [Release verification and signing](release-security.md)
-- [Staging fixture](staging-fixture.md), [P0-B evidence](p0b-staging-acceptance-evidence.md)
+## Operator-only Cloudflare and integration references
 
-## Historical research / dated engineering evidence (not current setup)
+- [Staging gateway: source and deployment](../cloudflare/STAGING-OPERATIONS.md)
+- [UDB account fleet MCP (opt-in)](account-fleet-mcp.md)
+- [Cloudflare Access Managed OAuth (UDB read-only experimental MCP)](cloudflare-access-managed-oauth.md)
+- [Cloudflare Access issuer-qualified principals (optional staging pilot)](cloudflare-access-stable-principal.md)
+- [Staging-only authenticated MCP discovery while Windows is offline](cloudflare-edge-offline-discovery.md)
+- [UDB Cloudflare OAuth MCP gateway (read-only P0 foundation)](cloudflare-oauth-mcp.md)
+- [Cloudflare owner-gated tool catalog (opt-in)](cloudflare-owner-tools.md)
+- [Project reads through Cloudflare: deployment and acceptance](cloudflare-project-read-acceptance.md)
+- [Optional strict validation of legacy read grants](legacy-read-grants-strict-mode.md)
+- [Owner → tenant → device → read capability: security boundary (P0-A)](owner-device-isolation.md)
+- [P0-B owner-attended staging acceptance checklist](p0b-staging-acceptance-evidence.md)
+- [Đăng ký UDB máy mới không cần mã mời (Private Enrollment)](private-device-enrollment-vi.md)
+- [Render: optional independent read-only UDB observer](render-observer.md)
+- [Opt-in shared worker for read-only bridge status](shared-status-proxy.md)
+- [Offline synthetic fixture for Cloudflare scoped-read acceptance](staging-fixture.md)
+- [UDB Desktop Bridge — custom MCP integration](../integrations/chatgpt-plugin/README.md)
 
-The remaining historical records support regression analysis and threat
-model review. They do **not** supersede the current Cloudflare pairing flow:
-[earlier Cloudflare relay prototype](cloudflare-relay-prototype.md),
-[enterprise GUI design roadmap](gui-enterprise-roadmap.md),
-[old public-release proposal](public-release-plan.md),
-[staging migration design](cloudflare-staging-deployment.md),
-[current tool families and migration](tool-families.md),
-[simulation evidence](simulation-report.md) and
-[dated performance benchmarks](performance.md).
+## Security design / threat models
 
-Three **unreferenced historical-only** Markdown pages were pruned from the
-active checkout (not from Git history): the discontinued Tailscale Multi-PC
-experiment, the obsolete 59-tool catalog and the 2026-11-09 audit snapshot.
-For investigation, their immutable versions remain accessible in the
-[2026-11-14 pre-cleanup source tree](https://github.com/hahhjaaap/Universal-Desktop-Bridge/tree/9b06d611f62a4c71eb190c872c52d0b3653590bc/docs).
-Cleanup does **not** remove release tags, security audits embedded in
-commits, migration checkpoints, or user rollback data.
+- [Batch-scoped UIA helper (PR #228)](threat-models/batch-uia-helper.md)
+- [Owned browser FastPath DAG (PR #209)](threat-models/browser-fastpath-dag.md)
+- [ChatGPT desktop UI text](threat-models/desktop-chatgpt-ui.md)
+- [Verified desktop window references (PR #229)](threat-models/desktop-window-references.md)
+- [Device task scheduler (PR #227)](threat-models/device-task-scheduler.md)
+- [Fused browser action and post-observation (PR #230)](threat-models/fused-browser-observation.md)
+- [Scheduler-capable relay lanes (PR #231)](threat-models/relay-resource-lanes.md)
+- [Short and terminal click observation (PRs #233 and #243)](threat-models/short-click-observation.md)
+- [Visual frame verification (PR #232)](threat-models/visual-frame-verification.md)
 
-UDB Aura Chrome extension and its installation instructions have been retired
-from source. Browser automation uses an owner-scoped private browser; opening
-an existing Chrome tab uses a validated URL and Windows UIA observation only.
-A previously installed Chrome extension must be removed manually by its owner.
+## Historical engineering evidence and design proposals
+
+Do not run old deployment or migration instructions directly. Retain the original benchmark scope, version and date.
+
+- [WS14 execution feature audit](audits/execution-features.md)
+- [WS13 relay and enrollment audit](audits/relay-and-enrollment.md)
+- [Branch inventory](audits/stale-branches.md)
+- [Browser batch: inspected terminal fast click](browser-batch-terminal-click.md)
+- [Click hot path: fuse origin observation into locator probe](browser-click-origin-fusion.md)
+- [Browser click latency: bounded navigation observation](browser-fast-click-observation.md)
+- [Browser form and link regressions](browser-form-regressions.md)
+- [Faster owned-browser command admission on Windows](browser-host-inbox-wake.md)
+- [Reply-side notification for owned browser RPCs](browser-reply-wake.md)
+- [Chrome read observation: bounded visibility scan](chrome-bounded-dom-observation.md)
+- [Chrome performance: reuse the first owned tab](chrome-initial-target-reuse.md)
+- [UDB Cloud optimization audit (2026-11-02)](cloud-optimization-audit.md)
+- [Bounded Cloud RPC workers (Windows Auto candidate)](cloud-worker-budget.md)
+- [UDB staging – ChatGPT / Cloudflare Managed OAuth interoperability](cloudflare-managed-oauth-chatgpt-resource.md)
+- [UDB Cloudflare relay — historical P0 prototype notes](cloudflare-relay-prototype.md)
+- [Dedicated Cloudflare staging deployment for TD-02 (#94)](cloudflare-staging-deployment.md)
+- [Graceful Cloud LocalProxy shutdown (onefile extraction hygiene)](graceful-cloud-stdio-shutdown.md)
+- [UDB Enterprise Desktop UI — historical design and delivery roadmap](gui-enterprise-roadmap.md)
+- [UDB host mailbox performance and safety (separate change)](host-mailbox-optimization.md)
+- [HyperSpeed browser: fuse action + observation in one MCP request](hyperspeed-browser-inline-observation.md)
+- [HyperSpeed 2.0: guarded desktop batch (experimental)](hyperspeed-desktop-guarded-batch.md)
+- [UDB HyperSpeed 2.0 — foundation steps 01–10](hyperspeed-steps-01-10.md)
+- [UDB HyperSpeed 2.0 — FastPath steps 11–20](hyperspeed-steps-11-20.md)
+- [HyperSpeed 2.0: Windows UI Automation worker (21–30)](hyperspeed-steps-21-30.md)
+- [HyperSpeed 2.0 — experimental UIA snapshot cache (steps 31–32)](hyperspeed-steps-31-32.md)
+- [UDB end-to-end stage trace analysis](hyperspeed-trace-analysis.md)
+- [HyperSpeed — UI Automation reuse inside a desktop batch](hyperspeed-uia-batch.md)
+- [UDB Connect — legacy one-time setup design](managed-one-click-connect.md)
+- [UDB whole-system optimization audit — 2026-11-14](optimization-audit-2026-11-14.md)
+- [Runtime costs and maintenance](performance.md)
+- [UDB public-release readiness plan (proposal)](public-release-plan.md)
+- [Project simulation and fault injection](simulation-report.md)
+- [System-level simulation and Windows browser fixture reliability](system-simulation.md)
+- [Kiểm kê và đề xuất hoàn tất 100 tối ưu từng công cụ UDB](udb-100-tool-optimization-inventory.md)
+- [UDB 100-step roadmap: implementation group 51–60](udb-optimization-steps-51-60.md)
+- [UDB optimization program — implementation proposal 61–70](udb-optimization-steps-61-70.md)
+- [UDB per-tool optimization group 71–80](udb-optimization-steps-71-80.md)
+- [UDB 100-step optimization roadmap — implementation group 81–90](udb-optimization-steps-81-90.md)
+- [UDB 100-step roadmap — proposed optimizations 91–100](udb-optimization-steps-91-100.md)
+- [Read-only UIA snapshot payload-size canary](uia-payload-size-canary.md)
+- [Windows pytest shutdown investigation](windows-pytest-shutdown.md)
+- [Windows startup layout candidate](windows-startup-candidate.md)

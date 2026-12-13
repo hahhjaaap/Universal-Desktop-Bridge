@@ -1,5 +1,7 @@
 # Faster owned-browser command admission on Windows
 
+> **Historical engineering record — not a current runbook or performance guarantee.** Original dates, experiments and observations are retained. For current behavior and release gates, see [current source and release status](current-version.md) and [documentation index](README.md).
+
 ## The bottleneck
 
 The UDB host service formerly scanned its inbox and then waited for a

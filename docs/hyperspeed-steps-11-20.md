@@ -1,5 +1,7 @@
 # UDB HyperSpeed 2.0 — FastPath steps 11–20
 
+> **Historical engineering record — not a current runbook or performance guarantee.** Original dates, experiments and observations are retained. For current behavior and release gates, see [current source and release status](current-version.md) and [documentation index](README.md).
+
 **Implementation:** native browser action `host_browser(action="fastpath")`.
 This is a new **mode** of the existing public `host_browser` tool,
 not a new elevated tool or a general-purpose code/command executor.

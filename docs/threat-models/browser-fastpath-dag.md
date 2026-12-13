@@ -1,5 +1,7 @@
 # Owned browser FastPath DAG (PR #209)
 
+> **Security design reference.** Retains the original threat boundaries; verify implementation and acceptance against [current source and release status](../current-version.md). No authorization or deployed-state claim.
+
 The caller describes a bounded sequence of allowlisted steps, dependencies and exact predicates. The runner binds it to a valid owned session, tab and request ID. The receipt holds a digest and execution counters, with no page payload (`src/udb/browser_batch.py:47–107,139–174`).
 
 | Question | Evidence and risk |

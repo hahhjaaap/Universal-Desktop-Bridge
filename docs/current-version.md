@@ -1,20 +1,51 @@
 # Current UDB source and Windows release
 
-| Surface | Status when preparing v0.16.0 | How to verify |
+| Surface | Status when preparing v0.17.0 | How to verify |
 | --- | --- | --- |
-| Candidate source | 0.16.0 in the integrated source | `git rev-parse HEAD` and `src/udb/_version.py` |
-| Published Windows release | v0.15.0 | [GitHub Releases](https://github.com/hahhjaaap/Universal-Desktop-Bridge/releases) |
+| Candidate source | 0.17.0 (not yet published) | `git rev-parse HEAD` and `src/udb/_version.py` |
+| Published Windows release | [v0.16.0](https://github.com/hahhjaaap/Universal-Desktop-Bridge/releases/tag/v0.16.0), published 2026-12-13 | [GitHub Releases](https://github.com/hahhjaaap/Universal-Desktop-Bridge/releases) |
 | Installed Windows executable | Per device | `udb version --json` and `udb doctor --json` |
-| Cloudflare relay and ChatGPT | Per deployment and grant | Worker deployment identity, MCP discovery, and an authorized read-only call |
+| Cloudflare relay and ChatGPT | Per deployment and grant | Worker deployment identity, MCP discovery and an authorized read-only call |
 
-The Windows CI job for 0.14.0 downloads and checks the pinned v0.13.0 installer and ZIP, installs into disposable directories, then exercises a real version upgrade and rollback against the built candidate. Its offline pairing fixtures cover file preservation. A separate paired Windows test is required to prove that device identity, authorization and ChatGPT connectivity survive the update.
+The published 0.16.0 tag points to `26de3393bfdc770f2694af7ef3db0fbe9f07d7d1`.
+The integrated 0.17 candidate includes the native game improvements, attended
+setup/Fleet changes and Orbit Desktop from PRs #305–307. The PR #307 head
+passed its five CI workflows and 118 focused Windows source tests. These
+are historical pre-version-bump results. PR #308 subsequently passed all five
+PR workflows and merged as `baa7335aee0ca089fca49bd34ea992de8d76fd9e`.
+Neither result proves live sign-in/reboot, paired-device acceptance, or
+publication of the exact 0.17 artifact.
 
 ## Release approval
 
-The repository owner dispatches `one-command-windows-release` from `main` after reviewing the external acceptance evidence. The workflow requires successful push runs of package/regression CI, CodeQL and the runtime dependency audit for the exact current `main` SHA. It rejects an existing release or a conflicting tag. Frozen and installer checks run before creating and verifying provenance for the assets. See [release verification](release-security.md).
+The repository owner dispatches `one-command-windows-release` from `main`
+only after reviewing the external acceptance evidence. The workflow requires
+successful push runs of package/regression CI, CodeQL and runtime dependency
+audit for the exact current main SHA. It rejects an existing release or a
+conflicting tag. Frozen and installer checks run before creating and verifying
+provenance for the assets. See [release verification](release-security.md).
 
-Before dispatch, record Windows 10/11 acceptance, including 0.15.0 → 0.16.0 → 0.15.0 on an isolated paired device. Check the device identity, access scope, a permitted MCP call, and restoration of the previous EXE after rollback. Keep the test identity and data home separate from production.
+The installer acceptance test for 0.17.0 pins the published 0.16.0 installer
+and ZIP by SHA-256, then exercises an actual binary upgrade and rollback in
+disposable directories. Its offline pairing fixtures do not establish live
+connectivity. Before dispatch, record Windows 10/11 acceptance including a
+fresh packaged profile, actual sign-in/reboot, a real isolated paired device
+upgrade 0.16.0 → 0.17.0 → 0.16.0, preserved device identity and authorization,
+a permitted ChatGPT MCP read and restoration of the previous executable.
 
-For the latency gate, use an isolated Windows x64 staging machine, the same Chrome version, and one authorized fixture and network path for both exact builds. Time 50 or more trials per build from ChatGPT tool submission until it receives the final verified outcome. Use unique request IDs for each trial, interleave baseline and candidate samples, record errors and timeouts, and report nearest-rank p50/p95/p99 and error rates. Capture cold startup separately. The release requires an end-to-end candidate p95 of at most 6 seconds. The FastPath PR also requires at least a 40% p95 reduction plus permission, navigation and no-replay parity. The 50-sample Windows mailbox benchmark excludes ChatGPT and Cloudflare. See [the end-to-end fixture and scoring procedure](fastpath-e2e-acceptance.md).
+For the latency gate, use the published baseline and exact release candidate
+on an isolated Windows x64 staging machine with the same Chrome version,
+fixture, staging Worker and network path. Record at least 50 attempts per
+build, interleave AB/BA, use unique request IDs, include errors and timeouts,
+and report p50/p95/p99 and error rates. Capture cold startup separately.
+The release profile requires end-to-end candidate p95 ≤ 6 seconds. A FastPath
+improvement claim additionally requires the applicable FastPath profile
+(≥40% p95 reduction and safety parity); local engine benchmarks cannot
+substitute for actual ChatGPT-to-device evidence. See
+[the scoring procedure](fastpath-e2e-acceptance.md).
 
-See [v0.16.0 candidate changes](release-notes.md) and [v0.15.0 release history](https://github.com/hahhjaaap/Universal-Desktop-Bridge/releases/tag/v0.15.0).
+Use the [0.17 release acceptance checklist](release-017-acceptance.md) and
+[release notes](release-notes.md). Authenticode signing, independent security
+review and externally available hosted onboarding remain separate public
+rollout requirements; an unsigned release must not be presented as a signed
+or independently audited consumer product.

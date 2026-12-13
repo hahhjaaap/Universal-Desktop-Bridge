@@ -1,5 +1,7 @@
 # Bounded Cloud RPC workers (Windows Auto candidate)
 
+> **Historical engineering record — not a current runbook or performance guarantee.** Original dates, experiments and observations are retained. For current behavior and release gates, see [current source and release status](current-version.md) and [documentation index](README.md).
+
 The installed onefile UDB v0.13.0 on the owner's Windows PC spawns
 independent, short-lived PyInstaller extraction trees for local MCP
 stdio proxies. The baseline observed 10 `udb.exe` processes and five live

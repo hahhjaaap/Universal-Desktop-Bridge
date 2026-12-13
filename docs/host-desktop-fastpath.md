@@ -1,5 +1,7 @@
 # Host Desktop FastPath — owner-controlled Windows workflow (experimental)
 
+> **0.17 source reference.** Verify the installed build, actual tool schemas, permissions and deployed services independently. [current source and release status](current-version.md).
+
 FastPath has two separate execution modes.
 
 - Owned-browser FastPath: host_browser(action="fastpath") operates in UDB's

@@ -1,5 +1,7 @@
 # UDB whole-system optimization audit — 2026-11-14
 
+> **Historical engineering record — not a current runbook or performance guarantee.** Original dates, experiments and observations are retained. For current behavior and release gates, see [current source and release status](current-version.md) and [documentation index](README.md).
+
 This audit distinguishes **source-code optimization** from a verified
 Windows installation, a released artifact and a deployed Cloudflare Worker.
 No result below means the installed v0.12.0 EXE or owner's permissions changed.

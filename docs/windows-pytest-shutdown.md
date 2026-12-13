@@ -1,5 +1,7 @@
 # Windows pytest shutdown investigation
 
+> **Historical engineering record — not a current runbook or performance guarantee.** Original dates, experiments and observations are retained. For current behavior and release gates, see [current source and release status](current-version.md) and [documentation index](README.md).
+
 ## Evidence
 
 - [WS1 #212](https://github.com/hahhjaaap/Universal-Desktop-Bridge/pull/212)

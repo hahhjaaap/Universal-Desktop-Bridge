@@ -20,9 +20,10 @@
    Quyền project, files, terminal, desktop và background vẫn được chủ máy cấp
    riêng trên Windows.
 
-`udb mcp-config` luôn in URL per-device để giữ tương thích. Khi Fleet bật và máy
-đã liên kết, dùng URL `/v1/account/mcp` do `udb setup` hiển thị; chỉ thêm URL
-này một lần vào ChatGPT.
+
+`udb mcp-config` dùng đường dẫn đã xác minh và lưu: URL chung nếu Fleet
+đã liên kết hợp lệ; nếu không, URL riêng từng máy. Máy chưa pair có danh sách
+server rỗng. Dùng đúng URL hiển thị trong wizard; không tự chuyển endpoint.
 
 **Không được coi** `/health = 200`, Cloud Agent đang chạy, pairing hợp lệ hoặc
 nhãn Connected của ChatGPT là bằng chứng end-to-end.
@@ -56,8 +57,8 @@ Xem thêm [automatic setup và recovery](automatic-setup.md) và
 
 ## 3. Trình tự trên từng máy Windows
 
-1. Cài bản UDB đã được kiểm tra. Bản stable v0.12.0 đã phát hành có thể chưa
-   chứa thay đổi source mới hơn; kiểm tra `udb --version` thay vì suy đoán.
+1. Cài bản UDB đã được xác minh từ GitHub Releases; xem [phiên bản](current-version.md)
+   và chạy `udb version --json` trước khi dùng hướng dẫn 0.17.
 2. Mở PowerShell có chủ máy trực tiếp và chạy:
 
    ```powershell
@@ -70,7 +71,8 @@ Xem thêm [automatic setup và recovery](automatic-setup.md) và
    invitation, device token hay relay URL vào PowerShell.
 4. UDB lưu token trong Windows Credential Manager, tái sử dụng hoặc khởi động
    Cloud Agent với terminal access tắt. Tùy chọn Windows sign-in autostart chỉ
-   được bật sau khi chủ máy đồng ý; từ chối được ghi nhớ.
+   mở GUI mặc định với tùy chọn từ chối trên hồ sơ packaged mới; hồ sơ cũ giữ
+   lựa chọn trước đó. Tự kết nối là cài đặt riêng.
 5. Với máy đã ghép từ trước, `udb setup` giữ nguyên token/pairing. Nếu Fleet
    được bật nhưng máy chưa liên kết, nó yêu cầu chủ sở hữu xác nhận link riêng;
    không re-enroll và không xoay token.

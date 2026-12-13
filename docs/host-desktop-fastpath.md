@@ -196,3 +196,46 @@ grant is accessed.
 
 This proves a bounded native UIA fixture path, not MISA readiness or an
 end-to-end Cloudflare latency target.
+
+## Timed game input and compact execution
+
+Timed FastPath extends the existing owner-granted foreground desktop lane.
+Example (use a fresh observed window ID and a unique request ID):
+
+```json
+{"action":"fastpath","window_id":"<observed>","request_id":"<unique>","steps":[{"action":"key_hold","key":"W+SHIFT","duration_ms":400},{"action":"mouse_move_relative","dx":80,"dy":0,"duration_ms":100},{"action":"observe","max_width":768}]}
+```
+
+The 12-step, 5-second limits, local pause, user-yield, foreground checks and
+replay protection still apply. Timed and ordinary requests share one durable
+receipt namespace (65,536 receipts per local grant; no eviction). Reduced
+preview widths trade image detail for payload size; full-width observations
+remain the default. The watchdog attempts to release only acknowledged
+injected inputs; Windows refusal or a hard process failure is not proof of release.
+
+The Cloudflare gateway accepts authenticated cancellation notifications for
+active timed requests and forwards detected HTTP aborts. Cancellation is scoped
+to the authenticated principal, device and active RPC; older agents do not
+receive new frames. Use unique RPC IDs. For a multi-device account notification,
+include params.device_id to identify the device. A 202 acknowledges the
+notification, not the physical release. Inspect current state before continuing.
+Transport disconnect detection and game compatibility remain best-effort.
+
+For arbitrary owner-authorized command jobs, use the existing computer_process
+start action with program "udb:compact", a one-element arguments array holding a
+PowerShell script, an absolute cwd and the original timeout. Examples:
+
+```powershell
+Report (Udb-Info 'D:\AI\model.gguf')
+Report (Get-UdbDownload $url $path $sha256 $bytes)
+$h=Udb-Sha $path; $c=Udb-Json $path; $c.enabled=$true; Report (Set-UdbJson $path $c $h)
+```
+
+Helpers support new scripts, variables, conditions and loops, not just predefined
+workflows. They run in the original unsandboxed current-user Windows Job, with
+the same grant, timeout, process, memory and output limits. No persistent script
+session, new privilege, or automatic replay is introduced. Download verifies
+the exact byte count and SHA-256 before a non-overwriting rename; retain partials
+on interruption. JSON replacement checks an expected hash before replacing;
+do not use concurrent writers to the same destination. Arbitrary PowerShell
+remains available.

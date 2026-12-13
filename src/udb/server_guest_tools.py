@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import base64
 import json
 
 from mcp.types import CallToolResult, ImageContent, TextContent, ToolAnnotations
 
 from . import desktop_vm
+from ._accelerate import base64_text
 
 
 def register_guest_tools(mcp, agent, read, propose):
@@ -52,7 +52,7 @@ def register_guest_tools(mcp, agent, read, propose):
             blocks.append(
                 ImageContent(
                     type="image",
-                    data=base64.b64encode(png).decode("ascii"),
+                    data=base64_text(png),
                     mimeType="image/png",
                 )
             )

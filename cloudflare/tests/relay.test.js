@@ -3,12 +3,12 @@ import { setImmediate } from "node:timers/promises";
 import test from "node:test";
 import { DeviceRelay } from "../src/index.js";
 
-function harness(resourceLanes = 0) {
+function harness(resourceLanes = 0, timedCancel = 0) {
   const frames = [];
   const closed = [];
   const ws = {
     readyState: WebSocket.OPEN,
-    deserializeAttachment: () => ({ resourceLanes }),
+    deserializeAttachment: () => ({ resourceLanes, timedCancel }),
     send: (data) => frames.push(JSON.parse(data)),
     close: (code, reason) => closed.push({ code, reason }),
   };
@@ -254,4 +254,83 @@ test("no unknown mutation is automatically retried following disconnect", async 
   assert.equal(response.status, 503);
   assert.equal((await response.json()).error, "device_disconnected_outcome_unknown");
   assert.equal(h.frames.length, 1);
+});
+
+
+const timedRpc = id => ({ jsonrpc: "2.0", id, method: "tools/call", params: {
+  name: "computer_desktop", arguments: { action: "fastpath", window_id: "w", request_id: "req",
+    steps: [{ action: "key_hold", key: "W", duration_ms: 500 }] },
+}});
+const scopeA = "a".repeat(64);
+const scopeB = "b".repeat(64);
+const callTimed = (h, id, scope, key, signal) => h.relay.fetch(
+  new Request("https://internal/rpc", { method: "POST",
+    headers: { "X-UDB-Cancel-Scope": scope, "X-UDB-Cancel-Key": key },
+    body: JSON.stringify(timedRpc(id)), ...(signal ? { signal } : {}),
+  }));
+const cancelTimed = (h, scope, body) => h.relay.fetch(
+  new Request("https://internal/rpc/cancel", { method: "POST",
+    headers: { "X-UDB-Cancel-Scope": scope },
+    body: JSON.stringify(body),
+  }));
+
+test("timed cancellation is scoped to the active authenticated request", async () => {
+  const h = harness(1, 1);
+  const key = crypto.randomUUID();
+  const first = callTimed(h, 42, scopeA, key);
+  await untilFrames(h, 1);
+  assert.equal((await callTimed(h, 42, scopeA, crypto.randomUUID())).status, 429);
+  assert.equal((await cancelTimed(h, scopeB, { rpcId: 42 })).status, 202);
+  assert.equal((await cancelTimed(h, scopeA, { rpcId: "42" })).status, 202);
+  assert.equal((await cancelTimed(h, scopeA, { key: crypto.randomUUID() })).status, 202);
+  assert.equal(h.frames.length, 1);
+  assert.equal((await cancelTimed(h, scopeA, { rpcId: 42 })).status, 202);
+  await untilFrames(h, 2);
+  assert.deepEqual(h.frames[1], { kind: "rpc_cancel", id: h.frames[0].id });
+  assert.equal(h.relay.pending.size, 1);
+  await cancelTimed(h, scopeA, { key });
+  assert.equal(h.frames.length, 2);
+  h.answer(h.frames[0]);
+  assert.equal((await first).status, 200);
+  assert.equal(h.relay.pending.size, 0);
+  await cancelTimed(h, scopeA, { rpcId: 42 });
+  assert.equal(h.frames.length, 2);
+});
+
+test("HTTP abort sends a cancel only for the dispatched timed request", async () => {
+  const h = harness(1, 1);
+  const controller = new AbortController();
+  const first = callTimed(h, 1, scopeA, crypto.randomUUID(), controller.signal);
+  await untilFrames(h, 1);
+  controller.abort();
+  await untilFrames(h, 2);
+  assert.equal(h.frames[1].kind, "rpc_cancel");
+  assert.equal(h.frames[1].id, h.frames[0].id);
+  h.answer(h.frames[0]);
+  await first;
+  const before = new AbortController();
+  before.abort();
+  assert.equal((await callTimed(h, 2, scopeA, crypto.randomUUID(), before.signal)).status, 409);
+  assert.equal(h.frames.length, 2);
+});
+
+test("legacy agents never receive unknown cancellation frames", async () => {
+  const h = harness(1, 0);
+  const first = callTimed(h, 1, scopeA, crypto.randomUUID());
+  await untilFrames(h, 1);
+  await cancelTimed(h, scopeA, { rpcId: 1 });
+  assert.equal(h.frames.length, 1);
+  h.answer(h.frames[0]);
+  await first;
+});
+
+test("ordinary mutations are never selected by the cancellation route", async () => {
+  const h = harness(1, 1);
+  const first = h.send(42, "tools/call", { name: "computer_desktop",
+    arguments: { action: "click" } });
+  await untilFrames(h, 1);
+  await cancelTimed(h, scopeA, { rpcId: 42 });
+  assert.equal(h.frames.length, 1);
+  h.answer(h.frames[0]);
+  await first;
 });

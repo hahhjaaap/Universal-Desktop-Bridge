@@ -61,3 +61,8 @@ reports/benchmark/
 .benchmarks/
 *.prof
 *.pstats
+
+# Local Rust build and in-place Python extension
+/native/target/
+/src/udb/_native*.pyd
+/src/udb/_native*.so

@@ -49,6 +49,7 @@ def test_agent_disallows_bearer_redirects_on_handshake(monkeypatch, tmp_path):
         "Authorization: Bearer " + "x" * 48,
         f"User-Agent: {cloud_agent.CLOUD_USER_AGENT}",
         "X-UDB-Resource-Lanes: 1",
+        "X-UDB-Timed-Cancel: 1",
     ]
 
 
@@ -230,3 +231,57 @@ def test_pairing_network_timeout_never_writes_local_credentials(tmp_path):
         )
     assert not (tmp_path / "cloud-pairing.json").exists()
     assert not (tmp_path / "cloud-device-token").exists()
+
+
+def test_timed_cancellation_only_sends_exact_dispatched_rpc_id():
+    import threading
+
+    proxy = make_proxy(None)
+    proxy.replies = queue.Queue()
+    cancelled = threading.Event()
+    original = proxy._write
+
+    def write(rpc):
+        original(rpc)
+        if rpc.get("method") == "tools/call":
+            cancelled.set()
+
+    proxy._write = write
+    rpc = {
+        "jsonrpc": "2.0",
+        "id": "game-request",
+        "method": "tools/call",
+        "params": {
+            "name": "computer_desktop",
+            "arguments": {
+                "action": "fastpath",
+                "steps": [{"action": "wait", "duration_ms": 500}],
+            },
+        },
+    }
+    with pytest.raises(cloud_agent.TimedCallCancelled):
+        proxy.call(rpc, cancelled=cancelled)
+    messages = [
+        json.loads(line) for line in proxy.process.stdin.getvalue().splitlines()
+    ]
+    assert messages == [
+        rpc,
+        {
+            "jsonrpc": "2.0",
+            "method": "notifications/cancelled",
+            "params": {"requestId": "game-request"},
+        },
+    ]
+    assert proxy.unusable
+
+
+def test_cancel_before_dispatch_sends_nothing():
+    import threading
+
+    proxy = make_proxy(None)
+    cancelled = threading.Event()
+    cancelled.set()
+    rpc = {"jsonrpc": "2.0", "id": 7, "method": "tools/list"}
+    with pytest.raises(cloud_agent.TimedCallCancelled):
+        proxy.call(rpc, cancelled=cancelled)
+    assert not proxy.process.stdin.getvalue()

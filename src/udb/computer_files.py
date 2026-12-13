@@ -9,6 +9,7 @@ import stat
 import uuid
 from pathlib import Path
 
+from ._accelerate import base64_text
 from .core import RESERVED, PolicyError, reject_links
 
 MAX_FILE = 8 * 1024 * 1024
@@ -174,7 +175,7 @@ class Files:
             raise PolicyError("Encoding must be utf-8 or base64")
         checksum, size, part = self._scan(p, offset, limit)
         if encoding == "base64":
-            value = base64.b64encode(part).decode("ascii")
+            value = base64_text(part)
         elif encoding == "utf-8":
             try:
                 value = part.decode("utf-8")

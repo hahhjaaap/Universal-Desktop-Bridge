@@ -7,9 +7,11 @@ import json
 import queue
 import subprocess
 import threading
+from concurrent.futures import CancelledError
 from typing import Any
 
-from .pipe_io import write_all
+from ._accelerate import json_line
+from .pipe_io import line_reader, write_all
 
 MAX_LINE = 16 * 1024 * 1024
 
@@ -21,9 +23,7 @@ CHILD_SHUTDOWN_WAIT = 3.0
 
 
 def compact_json(obj: Any) -> bytes:
-    return (json.dumps(obj, ensure_ascii=False, separators=(",", ":")) + "\n").encode(
-        "utf-8"
-    )
+    return json_line(obj)
 
 
 def rpc_error(rpc_id: Any, message: str, code: int = -32000) -> dict[str, Any]:
@@ -85,8 +85,9 @@ class StdioChild:
     def _read_loop(self) -> None:
         try:
             assert self.process and self.process.stdout
+            reader = line_reader(self.process.stdout)
             while True:
-                line = self.process.stdout.readline(MAX_LINE + 1)
+                line = reader.readline(MAX_LINE + 1)
                 if not line:
                     break
                 if len(line) > MAX_LINE or not line.endswith(b"\n"):
@@ -132,7 +133,8 @@ class StdioChild:
         try:
             assert self.process and self.process.stderr
             # Drain stderr to avoid blocking; never reveal arbitrary backend output.
-            for _ in iter(lambda: self.process.stderr.readline(4096), b""):
+            reader = line_reader(self.process.stderr)
+            for _ in iter(lambda: reader.readline(4096), b""):
                 pass
         except OSError:
             pass
@@ -155,6 +157,8 @@ class StdioChild:
         method: str,
         params: dict[str, Any] | None = None,
         timeout: float = MAX_WAIT,
+        *,
+        on_sent=None,
     ) -> dict[str, Any]:
         ident = next(self.seq)
         waiter: queue.SimpleQueue = queue.SimpleQueue()
@@ -169,18 +173,39 @@ class StdioChild:
                     "params": params or {},
                 }
             )
+            if on_sent:
+                on_sent(self, ident)
             try:
                 result = waiter.get(timeout=timeout)
             except queue.Empty:
                 raise TimeoutError(
                     f"{self.name} MCP response timed out; outcome unknown"
                 ) from None
+            if isinstance(result, CancelledError):
+                raise result
             if result is None:
                 raise RuntimeError(f"{self.name} MCP backend disconnected")
             return result
         finally:
             with self.lock:
                 self.waiters.pop(ident, None)
+
+    def cancel_request(self, ident: int) -> None:
+        # MCP may suppress the reply to a cancelled request. Retire only that
+        # waiter now, so a lost reply cannot occupy an RPC slot for MAX_WAIT.
+        with self.lock:
+            waiter = self.waiters.pop(ident, None)
+        if waiter is not None:
+            try:
+                self.notification(
+                    {
+                        "jsonrpc": "2.0",
+                        "method": "notifications/cancelled",
+                        "params": {"requestId": ident},
+                    }
+                )
+            finally:
+                waiter.put(CancelledError())
 
     def notification(self, message: dict[str, Any]) -> None:
         try:

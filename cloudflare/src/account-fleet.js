@@ -1,6 +1,6 @@
 // One authenticated Cloudflare Access MCP resource for the owner's enrolled fleet.
 // No current-device globals, client-supplied owner IDs, or delegated Windows permissions.
-import { digest, readJson, validRpc, DEVICE_ID } from "./auth.js";
+import { digest, readJson, validRpc, validCancellation, DEVICE_ID } from "./auth.js";
 import { accessConfig, verifiedAccessIdentity } from "./access.js";
 import { fleetEnabled } from "./fleet-policy.js";
 export { fleetEnabled } from "./fleet-policy.js";
@@ -267,11 +267,11 @@ function validateFleetRpc(request, rpc, version) {
 
 function forwardedRequest(request, rpc, id) {
   return new Request(new URL(request.url).origin + "/v1/devices/" + id + "/mcp", {
-    method: "POST", headers: request.headers, body: JSON.stringify(rpc),
+    method: "POST", headers: request.headers, body: JSON.stringify(rpc), signal: request.signal,
   });
 }
 
-export async function handleAccountMcp(request, env, access = null, fetchImpl = fetch) {
+export async function handleAccountMcp(request, env, access = null, fetchImpl = fetch, waitUntil = null) {
   if (!fleetEnabled(env)) return fail(404, "account_fleet_disabled");
   const origin = request.headers.get("Origin");
   if (origin && origin !== new URL(request.url).origin) return fail(403, "invalid_origin");
@@ -290,6 +290,21 @@ export async function handleAccountMcp(request, env, access = null, fetchImpl = 
       !Object.hasOwn(rpc, "id") && LEGACY.has(version) &&
       (rpc.params === undefined || (rpc.params && typeof rpc.params === "object" &&
       !Array.isArray(rpc.params)))) return new Response(null, { status: 202 });
+  if (rpc?.method === "notifications/cancelled") {
+    if (!validCancellation(rpc)) return fail(400, "invalid_cancellation");
+    // A stateless fleet notification without a device ID can only be routed
+    // unambiguously when one enrolled device exists. Never broadcast it.
+    const id = rpc.params.device_id ?? (snapshot.devices.length === 1 ? snapshot.devices[0].id : null);
+    if (!DEVICE_ID.test(id || "")) return fail(400, "cancellation_device_id_required");
+    const entry = snapshot.devices.find(x => x.id === id);
+    if (!entry) return fail(403, "device_not_owned");
+    const current = await verifiedDevice(env, owner, entry);
+    if (!current.verified) return fail(403, "device_ownership_unverified");
+    if (!current.online) return new Response(null, { status: 202 });
+    const { device_id, ...rest } = rpc.params;
+    return handleMcp(forwardedRequest(request, { ...rpc, params: rest }, id),
+      env, id, current.stub, fetchImpl, access, owner, waitUntil);
+  }
   const invalid = validateFleetRpc(request, rpc, version);
   if (invalid) return fail(400, invalid);
   const modern = version === MODERN;
@@ -342,5 +357,5 @@ export async function handleAccountMcp(request, env, access = null, fetchImpl = 
   // gateway and retain its response status, protocol adaptation and errors.
   return handleMcp(forwardedRequest(request, { ...rpc, params: {
     ...rpc.params, arguments: rest } }, id), env, id, current.stub, fetchImpl,
-    access, owner);
+    access, owner, waitUntil);
 }

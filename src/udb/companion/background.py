@@ -16,6 +16,7 @@ import time
 import uuid
 from pathlib import Path
 
+from udb._accelerate import base64_text
 from udb.companion.jobs import Cancelled as Cancelled
 from udb.companion.jobs import Task as Task
 from udb.companion.journal import Journal
@@ -236,7 +237,7 @@ class Background(SearchMixin):
             eof=start + len(data) >= opened.st_size,
             version=before,
             encoding="base64",
-            content=base64.b64encode(data).decode(),
+            content=base64_text(data),
             chunk_sha256=hashlib.sha256(data).hexdigest(),
         )
 

@@ -321,6 +321,9 @@ def test_agent_releases_pool_even_when_websocket_close_raises(monkeypatch, tmp_p
             self.closed = False
             created.append(self)
 
+        def disconnect_desktop(self):
+            self.disconnected = True
+
         def close(self):
             self.closed = True
 
@@ -333,6 +336,7 @@ def test_agent_releases_pool_even_when_websocket_close_raises(monkeypatch, tmp_p
             return websocket.ABNF.OPCODE_CLOSE, SimpleNamespace(data=b"")
 
         def close(self):
+            assert created[0].disconnected
             raise OSError("connection already failed")
 
     monkeypatch.setattr(

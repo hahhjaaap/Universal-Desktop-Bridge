@@ -326,3 +326,77 @@ def test_completed_mutation_with_lost_reply_is_not_replayed_after_restart(tmp_pa
     assert report["replay_safe"] is False
     assert executed.read_text(encoding="utf-8") == "executed"
     assert not replayed.exists()
+
+
+def test_timed_receipts_scale_without_eviction_and_share_id_namespace(
+    tmp_path, monkeypatch
+):
+    from udb import desktop_fastpath_receipts as receipts
+
+    assert receipts._MAX_RECEIPTS == 65536
+    monkeypatch.setattr(receipts, "_MAX_RECEIPTS", 302)
+
+    def run():
+        return {"ok": True, "completed_steps": 1}
+
+    run_once(tmp_path, GRANT, "legacy", PLAN, run)
+    for i in range(300):
+        run_once(tmp_path, GRANT, f"timed-{i}", PLAN, run, target="window")
+    repeated = run_once(
+        tmp_path,
+        GRANT,
+        "timed-0",
+        PLAN,
+        lambda: pytest.fail("no replay"),
+        target="window",
+    )
+    assert repeated["cached_result"]
+    assert (
+        len(list((tmp_path / "desktop-fastpath-receipts" / GRANT).glob("*.json")))
+        == 301
+    )
+    with pytest.raises(PolicyError, match="different actions"):
+        run_once(tmp_path, GRANT, "timed-0", PLAN, run)
+    with pytest.raises(PolicyError, match="different actions"):
+        run_once(tmp_path, GRANT, "legacy", PLAN, run, target="window")
+    run_once(tmp_path, GRANT, "final", PLAN, run)
+    with pytest.raises(PolicyError, match="capacity"):
+        run_once(
+            tmp_path,
+            GRANT,
+            "overflow",
+            PLAN,
+            lambda: pytest.fail("no input"),
+            target="window",
+        )
+    assert run_once(
+        tmp_path,
+        GRANT,
+        "timed-0",
+        PLAN,
+        lambda: pytest.fail("no replay"),
+        target="window",
+    )["cached_result"]
+
+
+def test_transient_receipt_finalize_retry_never_reexecutes(tmp_path, monkeypatch):
+    from udb import desktop_fastpath_receipts as receipts
+
+    original = receipts.atomic_json
+    attempts, executions = [], []
+
+    def atomic(path, row):
+        attempts.append(1)
+        if len(attempts) == 1:
+            exc = PermissionError("temporary sharing violation")
+            exc.winerror = 32
+            raise exc
+        original(path, row)
+
+    def run():
+        executions.append(1)
+        return {"ok": True, "completed_steps": 1}
+
+    monkeypatch.setattr(receipts, "atomic_json", atomic)
+    result = run_once(tmp_path, GRANT, "retry-finalize", PLAN, run)
+    assert result["ok"] and len(attempts) == 2 and len(executions) == 1

@@ -39,6 +39,7 @@ def check_isolated_config(
         or config["name"] == main["name"]
         or config["main"] != main["main"]
         or config["compatibility_date"] != main["compatibility_date"]
+        or config["compatibility_flags"] != main["compatibility_flags"]
         or config["workers_dev"] is not True
         or config["durable_objects"]
         != {"bindings": [{"name": "DEVICES", "class_name": "DeviceRelay"}]}

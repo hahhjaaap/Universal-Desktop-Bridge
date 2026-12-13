@@ -1,6 +1,6 @@
 // UDB Cloudflare private relay prototype. NOT a public MCP server.
 // The desktop retains all UDB owner-grant and tool policy enforcement.
-import { HASH, bearer, adminAuthorized, digest, readJson, validRpc, fixedEqual } from "./auth.js";
+import { HASH, bearer, adminAuthorized, digest, readJson, validRpc, validRpcId, isTimedRpc, fixedEqual } from "./auth.js";
 import { newPairing, PAIRING_TTL_MS } from "./pairing.js";
 import { routeEnrollment, handleEnrollmentHub } from "./enrollment.js";
 import { handleMcp, protectedResource } from "./mcp.js";
@@ -56,7 +56,7 @@ export default {
     if (url.pathname === "/.well-known/oauth-protected-resource/v1/account/mcp" && request.method === "GET")
       return fleetProtectedResource(request, env);
     if (url.pathname === "/v1/account/mcp")
-      return handleAccountMcp(request, env, ctx?.access);
+      return handleAccountMcp(request, env, ctx?.access, fetch, ctx?.waitUntil?.bind(ctx));
     const linkStatus = await routeFleetLinkStatus(request, env);
     if (linkStatus) return linkStatus;
     const browserEnrollment = await routeBrowserEnrollment(request, env, forward, fetch, ctx?.access);
@@ -109,7 +109,7 @@ export default {
       if (!env.DEVICES?.get || !env.DEVICES?.idFromName)
         return failure(503, "relay_not_configured");
       const stub = env.DEVICES.get(env.DEVICES.idFromName(mcpMatch[1]));
-      return handleMcp(request, env, mcpMatch[1], stub, fetch, ctx?.access);
+      return handleMcp(request, env, mcpMatch[1], stub, fetch, ctx?.access, null, ctx?.waitUntil?.bind(ctx));
     }
     const adminMatch = /^\/v1\/admin\/devices\/([a-f0-9]{32})(\/rpc|\/status)?$/.exec(url.pathname);
     if (!adminMatch) return failure(404, "not_found");
@@ -337,23 +337,51 @@ export class DeviceRelay {
       server.serializeAttachment({
         role: "device",
         resourceLanes: request.headers.get("X-UDB-Resource-Lanes") === "1" ? 1 : 0,
+        timedCancel: request.headers.get("X-UDB-Timed-Cancel") === "1" ? 1 : 0,
       });
       for (const ws of this.ctx.getWebSockets("device")) {
         if (ws !== server) ws.close(4002, "superseded by new device connection");
       }
       return new Response(null, { status: 101, webSocket: client });
     }
+    if (path === "/rpc/cancel" && request.method === "POST") {
+      // Internal DO route only. The authenticated MCP gateway supplies scope.
+      const scope = request.headers.get("X-UDB-Cancel-Scope") || "";
+      if (!HASH.test(scope)) return failure(400, "invalid_cancellation");
+      const body = await readJson(request);
+      const byKey = typeof body?.key === "string" && /^[a-f0-9-]{36}$/.test(body.key);
+      const byId = validRpcId(body?.rpcId);
+      if (byKey === byId) return failure(400, "invalid_cancellation");
+      const matches = [...this.pending.entries()].filter(([, entry]) =>
+        entry.scope === scope && (byKey ? entry.key === body.key : entry.rpcId === body.rpcId));
+      if (matches.length === 1) this.cancelTimed(matches[0][0], matches[0][1]);
+      // Unknown/already finished IDs are harmless and disclose no active calls.
+      return new Response(null, { status: 202 });
+    }
     if (path === "/rpc" && request.method === "POST") {
       const connection = this.deviceSocket();
       if (!connection) return failure(503, "device_offline");
       const rpc = await readJson(request);
       if (!validRpc(rpc)) return failure(400, "invalid_rpc");
-      return await this.dispatchRpc(connection, rpc);
+      const scope = request.headers.get("X-UDB-Cancel-Scope") || "";
+      const key = request.headers.get("X-UDB-Cancel-Key") || "";
+      const scoped = isTimedRpc(rpc) && HASH.test(scope) && /^[a-f0-9-]{36}$/.test(key);
+      return await this.dispatchRpc(connection, rpc, scoped ? { scope, key, signal: request.signal } : {});
     }
     return failure(404, "not_found");
   }
 
-  dispatchRpc(connection, rpc) {
+  cancelTimed(id, entry) {
+    if (entry.cancelled || this.pending.get(id) !== entry) return;
+    entry.cancelled = true;
+    if (entry.ws.deserializeAttachment?.()?.timedCancel !== 1) return;
+    try { entry.ws.send(JSON.stringify({ kind: "rpc_cancel", id })); }
+    catch { this.webSocketClose(entry.ws, 1011, "device_send_failed"); }
+    // Keep the reservation until the worker has drained or the deadline fires.
+    // An acknowledged cancel notification is NOT proof of key release.
+  }
+
+  dispatchRpc(connection, rpc, { scope, key, signal } = {}) {
     // Reservation and dispatch occur synchronously in this Durable Object.
     // An older client overlaps only reads. An opted-in agent serializes
     // physical desktop and owned-browser work locally in separate lanes.
@@ -362,23 +390,38 @@ export class DeviceRelay {
     if (current !== connection)
       return Promise.resolve(failure(503, "device_connection_changed"));
     const shared = canOverlap(rpc, connection);
+    if (signal?.aborted)
+      return Promise.resolve(json({ error: "request_cancelled_before_dispatch", dispatched: false }, 409));
+    if (scope && [...this.pending.values()].some(entry =>
+        entry.scope === scope && (entry.rpcId === rpc.id || entry.key === key)))
+      return Promise.resolve(json({ error: "device_busy", dispatched: false }, 429));
     if (this.pending.size >= MAX_PENDING_PER_DEVICE ||
         (this.pending.size && (!shared ||
           [...this.pending.values()].some((entry) => !entry.shared))))
       return Promise.resolve(json({ error: "device_busy", dispatched: false }, 429));
     const requestId = crypto.randomUUID();
     return new Promise((resolve) => {
+      const onAbort = () => {
+        const entry = this.pending.get(requestId);
+        if (entry) this.cancelTimed(requestId, entry);
+      };
+      const detach = () => signal?.removeEventListener("abort", onAbort);
       const timeout = setTimeout(() => {
+        detach();
         this.pending.delete(requestId);
         resolve(failure(504, "outcome_unknown_do_not_retry_mutations"));
         // An expired stdio call might still execute. Close this connection
         // and discard its queue instead of forwarding a second RPC to it.
         this.webSocketClose(connection, 1011, "rpc_deadline_exceeded");
       }, 25000);
-      this.pending.set(requestId, { ws: connection, resolve, timeout, rpcId: rpc.id, shared });
+      this.pending.set(requestId, { ws: connection, resolve, timeout, rpcId: rpc.id, shared,
+        scope, key, detach });
+      signal?.addEventListener("abort", onAbort, { once: true });
       try {
         connection.send(JSON.stringify({ kind: "rpc", id: requestId, rpc }));
+        if (signal?.aborted) onAbort();
       } catch {
+        detach();
         clearTimeout(timeout);
         this.pending.delete(requestId);
         resolve(failure(503, "device_disconnected_outcome_unknown"));
@@ -405,6 +448,7 @@ export class DeviceRelay {
     }
     const waiting = this.pending.get(item.id);
     if (!waiting || waiting.ws !== ws) return;
+    waiting.detach?.();
     clearTimeout(waiting.timeout);
     this.pending.delete(item.id);
     const rpc = item.rpc;
@@ -421,6 +465,7 @@ export class DeviceRelay {
   webSocketClose(ws, code, reason) {
     for (const [id, pending] of this.pending) {
       if (pending.ws === ws) {
+        pending.detach?.();
         clearTimeout(pending.timeout);
         this.pending.delete(id);
         pending.resolve(failure(503, "device_disconnected_outcome_unknown"));

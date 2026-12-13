@@ -13,7 +13,7 @@ import sys
 import threading
 import time
 import uuid
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import CancelledError, ThreadPoolExecutor
 from typing import Any
 
 from udb import hyperspeed_perf as perf
@@ -252,6 +252,9 @@ class UnifiedProxy:
         self.startup_ok = False
         self.closed = threading.Event()
         self.active_limit = threading.BoundedSemaphore(MAX_CONCURRENT)
+        self.cancel_lock = threading.Lock()
+        # Outer ID -> None until sent, a stop callback once sent, False if cancelled.
+        self.pending_tools = {}
         self.initialization_lock = threading.Lock()
         self.activity = activity
         self.fleet = fleet
@@ -503,7 +506,27 @@ class UnifiedProxy:
                 "Machine busy or resource monitor unavailable; retry after 6 seconds"
             )
 
-    def call_tool(self, params: dict[str, Any]) -> dict[str, Any]:
+    def _tool_sent(self, outer_id, child, inner_id):
+        # IDs are rewritten on each backend pipe. Never broadcast a caller ID
+        # to unrelated requests or to a replacement child after recovery.
+        def stop():
+            child.cancel_request(inner_id)
+
+        with self.cancel_lock:
+            if self.pending_tools.get(outer_id, False) is not False:
+                self.pending_tools[outer_id] = stop
+                return
+        stop()  # Cancellation raced dispatch.
+
+    def _cancel_tool(self, ident):
+        with self.cancel_lock:
+            stop = self.pending_tools.get(ident)
+            if ident in self.pending_tools:
+                self.pending_tools[ident] = False
+        if stop:
+            stop()
+
+    def call_tool(self, params: dict[str, Any], *, on_sent=None) -> dict[str, Any]:
         name = params.get("name")
         if not isinstance(name, str):
             raise ValueError("Tool name must be a string")
@@ -528,7 +551,7 @@ class UnifiedProxy:
             if not isinstance(a, dict):
                 raise ValueError("Fleet arguments must be an object")
             if machine == self.fleet.local_id:
-                return self.call_tool({"name": tool, "arguments": a})
+                return self.call_tool({"name": tool, "arguments": a}, on_sent=on_sent)
             remote_result = self.fleet.invoke(machine, tool, a)
             from .protocol import annotate
 
@@ -545,7 +568,10 @@ class UnifiedProxy:
             raise ValueError("Unknown MCP tool")
         if backend is self.companion:
             self._authorize_companion(name, arguments)
-        reply = backend.request("tools/call", params)
+        if on_sent:
+            reply = backend.request("tools/call", params, on_sent=on_sent)
+        else:
+            reply = backend.request("tools/call", params)
         if "error" in reply:
             raise _UpstreamError(reply["error"])
         result = normalized_output(public_name, reply.get("result", {}))
@@ -579,7 +605,7 @@ class UnifiedProxy:
 
         return annotate(result)
 
-    def handle(self, message: dict[str, Any]) -> None:
+    def handle(self, message: dict[str, Any], tracked=False) -> None:
         ident = message.get("id")
         tool = None
         call_id = uuid.uuid4().hex[:8]
@@ -626,7 +652,18 @@ class UnifiedProxy:
                 )
                 if not self.startup_ok:
                     raise PolicyMessage("MCP not initialized")
-                result = self.call_tool(params)
+                if tracked:
+                    with self.cancel_lock:
+                        if self.pending_tools.get(ident) is False:
+                            raise CancelledError()
+                    result = self.call_tool(
+                        params,
+                        on_sent=lambda child, inner: self._tool_sent(
+                            ident, child, inner
+                        ),
+                    )
+                else:
+                    result = self.call_tool(params)
                 observed_result = result
             elif method == "ping":
                 result = {}
@@ -637,6 +674,9 @@ class UnifiedProxy:
                     raise _UpstreamError(reply["error"])
                 result = reply.get("result", {})
             deliver({"jsonrpc": "2.0", "id": ident, "result": result})
+        except CancelledError as e:
+            # The caller already abandoned this ID. Never replay this call.
+            observed_error = e
         except _UpstreamError as e:
             observed_error = e
             try:
@@ -694,6 +734,9 @@ class UnifiedProxy:
                     file=sys.stderr,
                 )
             finally:
+                if tracked:
+                    with self.cancel_lock:
+                        self.pending_tools.pop(ident, None)
                 self.active_limit.release()
 
     def serve(self) -> None:
@@ -732,6 +775,14 @@ class UnifiedProxy:
                 )
                 continue
             if "id" not in message:
+                if message["method"] == "notifications/cancelled":
+                    params = message.get("params")
+                    cancel_id = (
+                        params.get("requestId") if isinstance(params, dict) else None
+                    )
+                    if type(cancel_id) in (int, str):
+                        self._cancel_tool(cancel_id)
+                    continue
                 for backend in (self.primary, self.companion):
                     backend.notification(message)
                 continue
@@ -740,11 +791,24 @@ class UnifiedProxy:
                 self.send(rpc_error(message.get("id"), "UDB Unified is busy", -32003))
                 continue
             perf.interval("mcp.dispatch", "queue", queued_at, rpc_id=message.get("id"))
+            tracked = message["method"] == "tools/call"
+            if tracked:
+                with self.cancel_lock:
+                    duplicate = ident in self.pending_tools
+                    if not duplicate:
+                        self.pending_tools[ident] = None
+                if duplicate:
+                    self.active_limit.release()
+                    self.send(rpc_error(ident, "Request ID in use", -32600))
+                    continue
             try:
                 threading.Thread(
-                    target=self.handle, args=(message,), daemon=True
+                    target=self.handle, args=(message, tracked), daemon=True
                 ).start()
             except Exception as e:
+                if tracked:
+                    with self.cancel_lock:
+                        self.pending_tools.pop(ident, None)
                 self.active_limit.release()
                 print("UDB Unified: " + type(e).__name__, file=sys.stderr)
                 self.send(
@@ -816,8 +880,9 @@ def run(settings) -> int:
         return 1
     finally:
         proxy.closed.set()
-        companion.close()
+        # Deliver core EOF before waiting for companion shutdown.
         original.close()
+        companion.close()
 
 
 def main(argv=None):

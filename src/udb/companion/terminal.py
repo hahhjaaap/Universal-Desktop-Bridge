@@ -13,6 +13,7 @@ import time
 import uuid
 from typing import Any
 
+from udb._accelerate import base64_text
 from udb.pipe_io import write_all
 
 from .constants import MAX_BUFFER_BYTES, MAX_TERMINAL_OUTPUT_BYTES
@@ -129,7 +130,7 @@ class TerminalSession:
             "output_truncated": stale,
             "has_more": cursor < self.position,
             "completion_reason": self.reason,
-            "output_base64": __import__("base64").b64encode(raw).decode(),
+            "output_base64": base64_text(raw),
             "terminal_mode": self.mode,
             "output_format": "vt_utf8" if self.mode == "conpty" else "utf8",
         }

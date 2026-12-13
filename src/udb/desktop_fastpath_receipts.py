@@ -21,7 +21,7 @@ from .host_client import _read_json, atomic_json
 _GRANT = re.compile(r"[a-f0-9]{32}\Z")
 _REQUEST = re.compile(r"[A-Za-z0-9_.:-]{1,80}\Z")
 _MAX_PLAN_BYTES = 64 * 1024
-_MAX_RECEIPTS = 1024
+_MAX_RECEIPTS = 65536
 
 
 def _receipt(state, grant_id, request_id):
@@ -31,6 +31,8 @@ def _receipt(state, grant_id, request_id):
         raise PolicyError(
             "Desktop FastPath requires stable request_id (1..80 characters)"
         )
+    # A single O_EXCL namespace preserves replay protection across request
+    # types, processes, restarts and older installed builds.
     folder = Path(state) / "desktop-fastpath-receipts" / grant_id
     path = folder / (hashlib.sha256(request_id.encode("ascii")).hexdigest() + ".json")
     reject_links(folder)
@@ -38,12 +40,12 @@ def _receipt(state, grant_id, request_id):
     return folder, path
 
 
-def _digest(steps):
+def _digest(steps, target=None):
     if not isinstance(steps, list) or not 1 <= len(steps) <= 12:
         raise PolicyError("Desktop FastPath requires 1..12 steps")
     try:
         raw = json.dumps(
-            steps,
+            steps if target is None else {"window_id": target, "steps": steps},
             sort_keys=True,
             ensure_ascii=True,
             allow_nan=False,
@@ -80,15 +82,28 @@ def _summary(row, request_id):
     }
 
 
-def run_once(state, grant_id, request_id, steps, execute):
+def _finalize(path, row):
+    # A Windows scanner can briefly hold the destination open. Retrying only
+    # receipt persistence is safe; the input executor is never called again.
+    for attempt in range(4):
+        try:
+            atomic_json(path, row)
+            return
+        except PermissionError as exc:
+            if attempt == 3 or getattr(exc, "winerror", None) not in (5, 32, 33):
+                raise
+            time.sleep(0.01 * (attempt + 1))
+
+
+def run_once(state, grant_id, request_id, steps, execute, *, target=None):
     """Run validated owner-granted host FastPath once; no retry on uncertain input.
 
     The caller MUST hold the existing desktop grant/lock/resource admission,
-    and execute MUST perform the existing Desktop.batch validation and controls.
+    and execute MUST perform the appropriate desktop plan validation and controls.
     No raw UI content, screenshot, plan, or input text is persisted.
     """
     folder, path = _receipt(state, grant_id, request_id)
-    digest = _digest(steps)
+    digest = _digest(steps, target)
     folder.mkdir(parents=True, exist_ok=True)
     reject_links(folder)
     reject_links(path)
@@ -101,7 +116,11 @@ def run_once(state, grant_id, request_id, steps, execute):
             )
         return _summary(row, request_id)
 
-    if sum(p.suffix == ".json" for p in folder.iterdir()) >= _MAX_RECEIPTS:
+    # scandir uses names only; no stat calls or per-entry Path allocation.
+    # Never evict a receipt: an old request must not become replayable.
+    with os.scandir(folder) as entries:
+        full = sum(entry.name.endswith(".json") for entry in entries) >= _MAX_RECEIPTS
+    if full:
         raise PolicyError(
             "Desktop FastPath receipt capacity exceeded; renew owner grant"
         )
@@ -140,7 +159,7 @@ def run_once(state, grant_id, request_id, steps, execute):
     except Exception:
         row.update(state="outcome_unknown", finished_at=time.time())
         try:
-            atomic_json(path, row)
+            _finalize(path, row)
         except OSError:
             pass
         return {
@@ -176,7 +195,7 @@ def run_once(state, grant_id, request_id, steps, execute):
         finished_at=time.time(),
     )
     try:
-        atomic_json(path, row)
+        _finalize(path, row)
     except (OSError, ValueError) as exc:
         raise PolicyError(
             "Desktop FastPath receipt finalization failed; outcome unknown, do not retry"

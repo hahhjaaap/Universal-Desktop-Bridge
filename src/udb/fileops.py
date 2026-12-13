@@ -8,6 +8,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from . import _accelerate
 from .core import BLOCK_DIRS, MAX_TEXT, SOURCE_EXT, PolicyError
 
 
@@ -42,6 +43,20 @@ def read_files(agent, project, paths):
     if size > MAX_TEXT:
         raise PolicyError("Combined source response exceeds 512 KiB")
     return {"files": rows, "bytes": size}
+
+
+def _source_hits(data, folded_text):
+    if _accelerate.native is not None and folded_text.isascii():
+        rows = _accelerate.native.source_hits(data, folded_text)
+        if rows is not None:
+            return [{"line": i, "text": text} for i, text in rows]
+    hits = []
+    for i, line in enumerate(data.decode("utf-8-sig").splitlines(), 1):
+        if folded_text in line.casefold():
+            hits.append({"line": i, "text": line[:300]})
+            if len(hits) == 10:
+                break
+    return hits
 
 
 def search_files(agent, project, path=".", pattern="*", text="", limit=100):
@@ -112,13 +127,7 @@ def search_files(agent, project, path=".", pattern="*", text="", limit=100):
                                 truncation_reason = "byte_budget"
                                 pending.clear()
                                 break
-                            lines = data.decode("utf-8-sig").splitlines()
-                            hits = []
-                            for i, line in enumerate(lines, 1):
-                                if folded_text in line.casefold():
-                                    hits.append({"line": i, "text": line[:300]})
-                                    if len(hits) == 10:
-                                        break
+                            hits = _source_hits(data, folded_text)
                             if not hits:
                                 continue
                             row["matches"] = hits

@@ -102,6 +102,8 @@ class RecoveringChild:
         method: str,
         params: dict[str, Any] | None = None,
         timeout: float = 90,
+        *,
+        on_sent=None,
     ) -> dict[str, Any]:
         if method == "initialize":
             with self.lock:
@@ -123,6 +125,8 @@ class RecoveringChild:
 
         # A dispatched request may already have caused side effects. Never replay it.
         # Only a later request may trigger backend recovery.
+        if on_sent:
+            return child.request(method, params, timeout=timeout, on_sent=on_sent)
         reply = child.request(method, params, timeout=timeout)
         if method == "tools/list" and not reply.get("error"):
             tools = reply.get("result", {}).get("tools")

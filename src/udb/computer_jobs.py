@@ -38,6 +38,31 @@ def executable_path(target):
     return target
 
 
+def compact_command(program, arguments):
+    """Expand only the explicit compact sentinel; use the original owner Job."""
+    if program != "udb:compact":
+        return program, arguments
+    if os.name != "nt" or len(arguments) != 1 or not arguments[0].strip():
+        raise PolicyError(
+            "Compact execution takes one nonempty PowerShell script on Windows"
+        )
+    if len(arguments[0].encode("utf-16-le")) > 24000:
+        raise PolicyError("Compact script exceeds 12000 UTF-16 code units")
+    prelude = (
+        Path(__file__).with_name("computer_compact.ps1").read_text(encoding="utf-8")
+    )
+    executable = (
+        Path(os.environ["SystemRoot"])
+        / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    )
+    return str(executable), [
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        prelude + "\n" + arguments[0],
+    ]
+
+
 class CommandProcess:
     def __init__(self, argv, cwd, output):
         import _winapi
@@ -166,6 +191,7 @@ class Jobs:
             )
         if type(timeout_seconds) is not int or not 1 <= timeout_seconds <= 3600:
             raise PolicyError("Command timeout must be 1..3600 seconds")
+        program, arguments = compact_command(program, arguments)
         # Construct the requested executable path once. Relative names still
         # resolve only through PATH; absolute paths retain owner-protected checks.
         requested = Path(program)

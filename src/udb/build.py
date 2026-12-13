@@ -9,6 +9,7 @@ import os
 import shutil
 import subprocess
 import sys
+import sysconfig
 import zipfile
 from pathlib import Path
 
@@ -252,6 +253,11 @@ def standalone_package(base, destination, asset_root, components, *, layout="one
     shutil.copyfile(shortcut_helper, shortcut_target)
     files.append(shortcut_target)
     files.extend(copy_notices(destination))
+    if (base / "native/Cargo.toml").is_file():
+        notices = destination / "THIRD_PARTY_NOTICES" / "udb-native.txt"
+        notices.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(base / "native/LICENSES.txt", notices)
+        files.append(notices)
     for record in components:
         source = asset_root / record["license"]
         target = (
@@ -300,6 +306,10 @@ def run(exe=False, output=None, assets=None, layout="onefile"):
             raise ValueError("A Windows executable must be built on Windows")
         if layout == "onedir" and destination.exists() and any(destination.iterdir()):
             raise ValueError("Onedir builds require a fresh output directory")
+        subprocess.run(
+            [sys.executable, str(base / "tools/build_native.py")], cwd=base, check=True
+        )
+        native = base / "src/udb" / ("_native" + sysconfig.get_config_var("EXT_SUFFIX"))
         info = base / "src/udb/build_info.json"
         with info.open("x", encoding="utf-8") as stream:
             json.dump(
@@ -307,7 +317,10 @@ def run(exe=False, output=None, assets=None, layout="onefile"):
                     version=VERSION,
                     **source_stamp(base),
                     build_layout=layout,
-                    source_files=runtime_manifest(base / "src/udb"),
+                    source_files={
+                        **runtime_manifest(base / "src/udb"),
+                        "udb/" + native.name: stream_sha256(native),
+                    },
                     components=components,
                     python_embedded=True,
                     source_checkout_required=False,

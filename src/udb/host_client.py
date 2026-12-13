@@ -75,7 +75,8 @@ def _validate_health(result, *, now=None):
 def atomic_json(path, value):
     path = Path(path)
     reject_links(path)
-    tmp = path.with_name(path.name + "." + uuid.uuid4().hex + ".tmp")
+    # Avoid exceeding MAX_PATH when finalizing a SHA-256-named FastPath receipt.
+    tmp = path.with_name(uuid.uuid4().hex + ".tmp")
     try:
         tmp.write_text(json.dumps(value, ensure_ascii=True), encoding="utf-8")
         tmp.replace(path)

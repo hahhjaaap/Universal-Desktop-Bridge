@@ -1,6 +1,6 @@
 # Universal Desktop Bridge (UDB)
 
-> **Windows release status:** The source candidate is **UDB 0.16.0**. The latest published Windows release at candidate preparation is **v0.15.0**. See the [version and acceptance matrix](docs/current-version.md).
+> **Windows release status:** The source candidate is **UDB 0.17.0**. The latest published Windows release at candidate preparation is **v0.16.0** (2026-12-13). Candidate features are not a claim of live deployment or public release. See the [version and acceptance matrix](docs/current-version.md).
 
 **Windows-first MCP bridge for ChatGPT and other supported MCP clients.** UDB provides one Python package, one `udb` CLI and a derived public tool catalog (`udb tools` reports the actual count) for guarded local computer work. Its source of truth is `src/udb/`; the root-level `bridge.py` and `udb_*.py` files are compatibility launchers, not separate implementations.
 
@@ -9,6 +9,20 @@
 > **UDB 0.12.0 (2026-11-11):** Cloudflare is the remote MCP transport for paired Windows devices, and UDB Live adds terminal and read-only GUI activity views (`udb live`, `udb live --gui`). The public MCP connection no longer supports local stdio or OpenAI Tunnel; pair through the setup wizard or `udb setup`. When account Fleet is enabled, `udb setup` shows the shared `/v1/account/mcp` URL to add once for all linked devices. Historical compatibility readers may still exist internally for older installations. Check [GitHub Releases](https://github.com/hahhjaaap/Universal-Desktop-Bridge/releases), [release notes](docs/release-notes.md), and your installed `udb --version` separately. Worker deployment, Access/OAuth, device grants, and ChatGPT catalog discovery are still configured and verified separately.
 
 The owner reviews release acceptance and starts publication on protected `main`. See [release verification](docs/release-security.md).
+
+## Orbit Desktop (0.17 candidate)
+
+Open UDB from the Windows Start menu or standalone executable. The full
+workspace brings connection, live activity, devices, permissions and settings
+together. Use **Connect** or **ChatGPT setup** for attended one-time setup,
+then verify the actual MCP connection in ChatGPT. Existing authorized pairings
+are reused. New packaged profiles offer automatic full-window startup at
+Windows sign-in, enabled by default with an opt-out; existing startup choices
+are preserved. Automatic reconnect is a separate preference.
+
+English/Vietnamese, light/dark/system appearance, reduced motion and compact
+controls are available without changing owner permissions. See the
+[GUI guide](docs/gui-user-guide.md) and [automatic setup guide](docs/automatic-setup.md).
 
 ## What UDB does
 

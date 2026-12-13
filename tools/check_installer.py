@@ -17,13 +17,28 @@ import zipfile
 from pathlib import Path
 
 
-def fetch_013_baseline(folder):
-    base = "https://github.com/hahhjaaap/Universal-Desktop-Bridge/releases/download/v0.13.0/"
-    assets = {
+# Exact published baselines, not mutable "latest" downloads. The 0.16.0
+# release ZIP digest agrees with its published SHA256SUMS and the asset
+# digest; the installer digest was checked against the downloaded bytes.
+PUBLISHED_BASELINES = {
+    "0.13.0": {
         "udb-windows-x64.zip": "39e62e3c0fafe6a8f5a7bb1a77a7efd7053d6f7020c287ac2efd69e3fc18fbde",
         "install.ps1": "ac32c43e5cc8d8194b9ade9a14efa4fa9ece35d4883ba4e838dc6748d934cc1a",
-    }
-    for name, expected in assets.items():
+    },
+    "0.16.0": {
+        "udb-windows-x64.zip": "57982a76b6e03c1ede325625355ddf09b5dd213e973a75c1a3c08818d50351a4",
+        "install.ps1": "cc51e483e1a7704294cd3fe5554bd5af3c8ecee2ae7736a011d6be7cc2b658fa",
+    },
+}
+PUBLISHED_UPGRADES = {"0.13.0": "0.14.0", "0.16.0": "0.17.0"}
+
+
+def fetch_published_baseline(folder, version):
+    base = (
+        "https://github.com/hahhjaaap/Universal-Desktop-Bridge/releases/download/"
+        f"v{version}/"
+    )
+    for name, expected in PUBLISHED_BASELINES[version].items():
         request = urllib.request.Request(
             base + name, headers={"User-Agent": "UDB-upgrade-acceptance"}
         )
@@ -36,7 +51,7 @@ def fetch_013_baseline(folder):
         with asset.open("rb") as stream:
             if hashlib.file_digest(stream, "sha256").hexdigest() != expected:
                 raise ValueError(
-                    f"Published v0.13.0 {name} does not match its pinned SHA-256"
+                    f"Published v{version} {name} does not match its pinned SHA-256"
                 )
     return folder / "install.ps1", folder / "udb-windows-x64.zip"
 
@@ -47,9 +62,15 @@ def main():
     parser.add_argument("archive", type=Path)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--upgrade-archive", type=Path)
-    mode.add_argument("--from-v013", action="store_true")
+    mode.add_argument(
+        "--from-v013", action="store_const", const="0.13.0", dest="baseline"
+    )
+    mode.add_argument(
+        "--from-v016", action="store_const", const="0.16.0", dest="baseline"
+    )
     parser.add_argument("--report", type=Path)
     args = parser.parse_args()
+    baseline_version = args.baseline
     installer = args.installer.resolve()
     windows = Path(os.environ["SystemRoot"])
     powershell = windows / "System32/WindowsPowerShell/v1.0/powershell.exe"
@@ -89,10 +110,12 @@ def main():
         feed.mkdir()
         archive = feed / "udb-windows-x64.zip"
         baseline_installer, baseline_archive = installer, args.archive
-        if args.from_v013:
-            baseline = root / "v0.13.0"
+        if baseline_version:
+            baseline = root / f"v{baseline_version}"
             baseline.mkdir()
-            baseline_installer, baseline_archive = fetch_013_baseline(baseline)
+            baseline_installer, baseline_archive = fetch_published_baseline(
+                baseline, baseline_version
+            )
         shutil.copyfile(baseline_archive, archive)
         sha = hashlib.sha256(archive.read_bytes()).hexdigest()
         sums = feed / "SHA256SUMS"
@@ -240,8 +263,8 @@ def main():
             first = json.loads(record_path.read_text(encoding="utf-8"))
             exe = Path(first["exe"])
             assert exe.is_file() and first["home"] == str(home)
-            if args.from_v013:
-                assert first["version"] == "0.13.0"
+            if baseline_version:
+                assert first["version"] == baseline_version
             link = (
                 root
                 / "test roaming profile"
@@ -386,7 +409,7 @@ def main():
             app("start", "--offline", "--detach", "--json", "--wait", "60")
             before_mode = preference.read_bytes()
             pairing_fixture = {}
-            if args.from_v013:
+            if baseline_version:
                 # Managed activation calls mcp-config even in offline mode.
                 # Use valid metadata for a fixture with no real device or token.
                 pairing_fixture = {
@@ -405,7 +428,7 @@ def main():
             )
             if args.upgrade_archive:
                 measure_managed("onefile", first["version"])
-            if args.from_v013:
+            if baseline_version:
                 shutil.copyfile(args.archive, archive)
                 with archive.open("rb") as stream:
                     candidate_sha = hashlib.file_digest(stream, "sha256").hexdigest()
@@ -419,8 +442,8 @@ def main():
             run_install()
             second = json.loads(record_path.read_text(encoding="utf-8"))
             assert second["exe"] != first["exe"] and second["previous"] == first
-            if args.from_v013:
-                assert second["version"] == "0.14.0"
+            if baseline_version:
+                assert second["version"] == PUBLISHED_UPGRADES[baseline_version]
                 assert second["archive_sha256"] == candidate_sha
                 assert all(
                     path.read_bytes() == content
@@ -440,7 +463,7 @@ def main():
             assert (
                 switched["manager_running"] and switched["connection_mode"] == "offline"
             )
-            if args.from_v013:
+            if baseline_version:
                 assert switched["cloudflare_pairing_configured"]
                 assert not switched["cloud_agent_running"]
             assert (
@@ -451,8 +474,8 @@ def main():
             assert rollback["home_preserved"]
             restored = json.loads(record_path.read_text(encoding="utf-8"))
             assert restored["exe"] == first["exe"]
-            if args.from_v013:
-                assert restored["version"] == "0.13.0"
+            if baseline_version:
+                assert restored["version"] == baseline_version
                 assert all(
                     path.read_bytes() == content
                     for path, content in pairing_fixture.items()
@@ -582,7 +605,7 @@ public class FailedStart {
                 owner_access_not_granted=True,
                 user_path_not_changed_by_test=True,
             )
-            if args.from_v013:
+            if baseline_version:
                 report["upgrade"] = {
                     "baseline": first["version"],
                     "candidate": second["version"],

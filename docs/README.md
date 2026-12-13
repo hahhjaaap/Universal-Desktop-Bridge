@@ -1,6 +1,6 @@
-# UDB documentation index — source 0.16.0
+# UDB documentation index — source 0.17.0
 
-See the [current version matrix](current-version.md) for the release candidate, published Windows build, and acceptance requirements.
+See the [current version matrix](current-version.md) and [0.17 release acceptance checklist](release-017-acceptance.md) for the candidate, published build and outstanding gates.
 
 ## Setup and opt-in multi-device candidate
 

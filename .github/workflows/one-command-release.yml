@@ -82,6 +82,7 @@ jobs:
           $version = '${{ steps.gate.outputs.version }}'
           $arguments = @('tools/check_installer.py', 'install.ps1', "dist/udb-$version-windows-standalone.zip")
           if ($version -eq '0.14.0') { $arguments += '--from-v013' }
+          if ($version -eq '0.17.0') { $arguments += '--from-v016' }
           python @arguments
           if ($LASTEXITCODE -ne 0) { throw 'Installer acceptance failed.' }
       - name: Prepare download assets

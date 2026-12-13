@@ -19,7 +19,8 @@ from .browser_click_postcondition import (
     click_with_postcondition,
 )
 from .core import PolicyError, reject_links
-from .fastpath import compile_plan, gate, is_mutation, matches
+from .fastpath import compile_plan, gate, is_mutation
+from .fastpath import verified as verify_result
 from .host_client import _read_json, atomic_json, enabled
 from .resources import require_capacity
 
@@ -311,10 +312,7 @@ class BatchRunner:
                         current is None or current.click_postcondition is None or ok
                     )
                     if ok and current is not None and current.verify is not None:
-                        try:
-                            verified = matches(value, current.verify)
-                        except PolicyError:
-                            verified = False
+                        verified = verify_result(value, current.verify)
                         if not verified:
                             ok = False
                             # Input may have succeeded before verification

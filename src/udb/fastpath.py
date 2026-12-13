@@ -80,14 +80,16 @@ def _click_postcondition(raw, arguments):
     return {"selector": raw["selector"], "text": expected, "timeout_ms": timeout}
 
 
-def _scalar(value):
+def bounded_scalar(
+    value, error="FastPath expected value must be bounded bool/int/text"
+):
     if type(value) is bool:
         return value
     if type(value) is int and -1000000000 <= value <= 1000000000:
         return value
     if type(value) is str and len(value) <= 160:
         return value
-    raise PolicyError("FastPath expected value must be bounded bool/int/text")
+    raise PolicyError(error)
 
 
 def _predicate(raw, *, previous, dependency):
@@ -105,7 +107,7 @@ def _predicate(raw, *, previous, dependency):
     return {
         **({"step_id": raw["step_id"]} if previous else {}),
         "field": raw["field"],
-        "equals": _scalar(raw["equals"]),
+        "equals": bounded_scalar(raw["equals"]),
     }
 
 
@@ -192,6 +194,14 @@ def matches(payload, predicate):
             "FastPath required observation unavailable; inspect before continuing"
         )
     return _same(payload[predicate["field"]], predicate["equals"])
+
+
+def verified(payload, predicate):
+    """A missing observation cannot verify a completed action."""
+    try:
+        return matches(payload, predicate)
+    except PolicyError:
+        return False
 
 
 def gate(step, observations):

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import difflib
 import json
 import re
 import sys
@@ -94,20 +93,14 @@ def add_settings(
         parser.add_argument(f"--{name}", default=default, help=help_text)
 
     terminal = parser.add_mutually_exclusive_group()
-    terminal.add_argument(
-        "--enable-terminal",
-        dest="enable_terminal",
-        action="store_true",
-        default=default,
-        help=help_text,
-    )
-    terminal.add_argument(
-        "--disable-terminal",
-        dest="enable_terminal",
-        action="store_false",
-        default=default,
-        help=help_text,
-    )
+    for name, action in (("enable", "store_true"), ("disable", "store_false")):
+        terminal.add_argument(
+            f"--{name}-terminal",
+            dest="enable_terminal",
+            action=action,
+            default=default,
+            help=help_text,
+        )
 
 
 # Commands promoted in the standard help. Keep all other commands callable for
@@ -243,6 +236,8 @@ class _UdbArgumentParser(argparse.ArgumentParser):
                 r"invalid choice: '([A-Za-z][A-Za-z0-9_-]{0,31})'", message
             )
             if match:
+                import difflib
+
                 wrong = match.group(1)
                 commands = next(
                     (
@@ -283,7 +278,7 @@ def _exclusive_flags(parser, *names, inherit=False, hidden=False):
         )
 
 
-def _add_subcommands(parser: argparse.ArgumentParser) -> None:
+def _add_subcommands(parser: argparse.ArgumentParser, argv: Sequence[str]) -> None:
     subcommands = parser.add_subparsers(dest="action", metavar="COMMAND")
     command_names = (
         "start",
@@ -318,77 +313,62 @@ def _add_subcommands(parser: argparse.ArgumentParser) -> None:
         "mcp-config",
         "help",
     )
-    for name in command_names:
+    # Option-first calls may put a path or value before the command.
+    # Keep the complete grammar and its diagnostics for ambiguous invocations.
+    if not argv or argv[0] in ("--version", "--help", "-h"):
+        return
+    selected = (argv[0],) if argv[0] in command_names else command_names
+    for name in selected:
         if name in SIMPLE_COMMAND_HELP:
             command = subcommands.add_parser(name, help=SIMPLE_COMMAND_HELP[name])
         else:
             command = subcommands.add_parser(name)
         add_settings(command, suppress=True)
-        if name == "retention":
+
+        def flag(option, help_text=None, *, command=command):
+            # A subcommand must not reset the global --json switch.
             command.add_argument(
-                "--apply",
+                option,
                 action="store_true",
-                help="Prune the previewed history after attended Windows confirmation",
+                help=help_text,
+                default=argparse.SUPPRESS if option == "--json" else False,
+            )
+
+        if name == "retention":
+            flag(
+                "--apply",
+                "Prune the previewed history after attended Windows confirmation",
             )
         if name == "tools":
-            command.add_argument(
-                "--names",
-                action="store_true",
-                help="Print only the public tool names and counts (smaller JSON)",
+            flag(
+                "--names", "Print only the public tool names and counts (smaller JSON)"
             )
         if name == "setup":
-            command.add_argument(
-                "--status", action="store_true", help="Read-only setup diagnostics"
-            )
-            command.add_argument(
-                "--no-browser",
-                action="store_true",
-                help="Inspect only; make no setup changes",
-            )
-            command.add_argument(
-                "--json",
-                action="store_true",
-                default=argparse.SUPPRESS,
-                help="Read-only JSON diagnostics",
-            )
+            flag("--status", "Read-only setup diagnostics")
+            flag("--no-browser", "Inspect only; make no setup changes")
+            flag("--json", "Read-only JSON diagnostics")
+            flag("--edit", argparse.SUPPRESS)
         if name == "connect":
-            command.add_argument(
-                "--enroll",
-                action="store_true",
-                help="Request owner-approved private pairing without an invite",
-            )
+            flag("--enroll", "Request owner-approved private pairing without an invite")
             command.add_argument(
                 "--relay",
                 help="Private Cloudflare workers.dev HTTPS origin (with --enroll)",
             )
-            command.add_argument(
-                "--setup",
-                action="store_true",
-                help="One-time private device pairing in a local Windows console",
+            flag(
+                "--setup", "One-time private device pairing in a local Windows console"
             )
-            command.add_argument(
+            flag(
                 "--autostart",
-                action="store_true",
-                help="Opt in Cloud Agent startup for an already paired device at Windows logon",
+                "Opt in Cloud Agent startup for an already paired device at Windows logon",
             )
-            command.add_argument(
-                "--no-browser",
-                action="store_true",
-                help="Inspect pairing without launching ChatGPT",
-            )
-            command.add_argument(
-                "--json",
-                action="store_true",
-                default=argparse.SUPPRESS,
-            )
+            flag("--no-browser", "Inspect pairing without launching ChatGPT")
+            flag("--json")
         if name == "help":
             command.add_argument(
                 "topic", nargs="?", choices=("advanced", "vi", *command_names)
             )
         if name in ("autostart", "background", "update", "rollback", "version"):
-            command.add_argument(
-                "--json", action="store_true", default=argparse.SUPPRESS
-            )
+            flag("--json")
         if name in ("autostart", "background"):
             command.add_argument(
                 "operation",
@@ -397,23 +377,14 @@ def _add_subcommands(parser: argparse.ArgumentParser) -> None:
                 nargs="?",
             )
         if name == "autostart":
-            command.add_argument(
+            flag(
                 "--cloud-agent",
-                action="store_true",
-                help="Opt in to Cloudflare Cloud Agent at Windows logon (local console only)",
+                "Opt in to Cloudflare Cloud Agent at Windows logon (local console only)",
             )
         if name in ("update", "rollback"):
-            command.add_argument(
-                "--yes",
-                action="store_true",
-                help="Skip attended confirmation; for an intentional local action",
-            )
+            flag("--yes", "Skip attended confirmation; for an intentional local action")
         if name == "update":
-            command.add_argument(
-                "--check",
-                action="store_true",
-                help="Check latest version without installing",
-            )
+            flag("--check", "Check latest version without installing")
         if name in (
             "start",
             "quickstart",
@@ -424,40 +395,27 @@ def _add_subcommands(parser: argparse.ArgumentParser) -> None:
             "test",
             "revoke-access",
         ):
-            command.add_argument(
-                "--json", action="store_true", default=argparse.SUPPRESS
-            )
+            flag("--json")
             command.add_argument("--wait", type=int, default=argparse.SUPPRESS)
             command.add_argument(
                 "--access", choices=("computer",), default=argparse.SUPPRESS
             )
         if name == "doctor":
-            command.add_argument(
+            flag(
                 "--cloud",
-                action="store_true",
-                help="Check public Cloudflare endpoints using existing pairing (no credentials)",
+                "Check public Cloudflare endpoints using existing pairing (no credentials)",
             )
             command.add_argument(
                 "--cloud-auth-mode", choices=("cloudflare-access", "jwt")
             )
         if name == "quickstart":
-            command.add_argument(
-                "--autostart",
-                action="store_true",
-                help="Opt in to local-only startup at Windows sign-in",
-            )
+            flag("--autostart", "Opt in to local-only startup at Windows sign-in")
         if name == "start":
             _exclusive_flags(command, "detach", "follow", inherit=True)
             _exclusive_flags(command, "offline", "online", inherit=True, hidden=True)
         if name == "status":
-            command.add_argument(
-                "--cloud-agent-lease", action="store_true", help=argparse.SUPPRESS
-            )
-            command.add_argument(
-                "--watch",
-                action="store_true",
-                help="Watch metadata-only headless status",
-            )
+            flag("--cloud-agent-lease", argparse.SUPPRESS)
+            flag("--watch", "Watch metadata-only headless status")
             command.add_argument("--interval", type=float, default=1.0)
             command.add_argument(
                 "--count",
@@ -465,33 +423,21 @@ def _add_subcommands(parser: argparse.ArgumentParser) -> None:
                 default=0,
                 help="Number of samples; 0 watches until Ctrl+C",
             )
-        if name == "setup":
-            command.add_argument("--edit", action="store_true", help=argparse.SUPPRESS)
         if name == "runtime":
-            command.add_argument("--probe", action="store_true")
+            flag("--probe")
         if name in ("logs", "live"):
             if name == "live":
-                command.add_argument(
-                    "--gui", action="store_true", help="Open the activity window"
-                )
-            command.add_argument(
-                "--once", action="store_true", help="Print retained activity and exit"
-            )
+                flag("--gui", "Open the activity window")
+            flag("--once", "Print retained activity and exit")
             command.add_argument("--tail", type=int, default=30, metavar="0..2000")
-            command.add_argument(
-                "--details",
-                action="store_true",
-                help="Show safe argument/result metadata",
-            )
-            command.add_argument(
-                "--json", action="store_true", default=argparse.SUPPRESS
-            )
+            flag("--details", "Show safe argument/result metadata")
+            flag("--json")
         if name in ("allow-source", "revoke-source"):
             command.add_argument(
                 "--path", required=True, help="Exact protected source project folder"
             )
         if name == "build":
-            command.add_argument("--exe", action="store_true")
+            flag("--exe")
             command.add_argument(
                 "--layout", choices=("onefile", "onedir"), default="onefile"
             )
@@ -715,7 +661,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     _exclusive_flags(parser, "detach", "follow", hidden=True)
     parser.add_argument("--wait", type=int, default=30, help=argparse.SUPPRESS)
     _exclusive_flags(parser, "offline", "online", hidden=True)
-    _add_subcommands(parser)
+    _add_subcommands(parser, argv)
     parser.add_argument("--access", choices=("computer",), help=argparse.SUPPRESS)
 
     args = parser.parse_args(argv)
@@ -935,12 +881,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 count=args.count,
                 as_json=args.json,
             )
-        if getattr(args, "json", False):
-            legacy_args.append("--json")
-        if args.detach:
-            legacy_args.append("--detach")
-        if args.follow:
-            legacy_args.append("--follow")
+        for option in ("json", "detach", "follow"):
+            if getattr(args, option):
+                legacy_args.append("--" + option)
         if args.access:
             legacy_args.extend(["--access", args.access])
         if args.offline:

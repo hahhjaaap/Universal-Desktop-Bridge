@@ -10,13 +10,13 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import re
 import time
 from pathlib import Path
 
 from .core import PolicyError, reject_links
-from .host_client import _read_json, atomic_json
+from .fastpath import claim_receipt
+from .host_client import atomic_json
 
 _GRANT = re.compile(r"[a-f0-9]{32}\Z")
 _REQUEST = re.compile(r"[A-Za-z0-9_.:-]{1,80}\Z")
@@ -37,7 +37,7 @@ def _receipt(state, grant_id, request_id):
     path = folder / (hashlib.sha256(request_id.encode("ascii")).hexdigest() + ".json")
     reject_links(folder)
     reject_links(path)
-    return folder, path
+    return path
 
 
 def _digest(steps, target=None):
@@ -102,29 +102,8 @@ def run_once(state, grant_id, request_id, steps, execute, *, target=None):
     and execute MUST perform the appropriate desktop plan validation and controls.
     No raw UI content, screenshot, plan, or input text is persisted.
     """
-    folder, path = _receipt(state, grant_id, request_id)
+    path = _receipt(state, grant_id, request_id)
     digest = _digest(steps, target)
-    folder.mkdir(parents=True, exist_ok=True)
-    reject_links(folder)
-    reject_links(path)
-
-    if path.exists():
-        row = _read_json(path, 4096)
-        if not isinstance(row, dict) or row.get("digest") != digest:
-            raise PolicyError(
-                "Desktop FastPath request_id reused for different actions"
-            )
-        return _summary(row, request_id)
-
-    # scandir uses names only; no stat calls or per-entry Path allocation.
-    # Never evict a receipt: an old request must not become replayable.
-    with os.scandir(folder) as entries:
-        full = sum(entry.name.endswith(".json") for entry in entries) >= _MAX_RECEIPTS
-    if full:
-        raise PolicyError(
-            "Desktop FastPath receipt capacity exceeded; renew owner grant"
-        )
-
     row = {
         "request_id": request_id,
         "digest": digest,
@@ -132,27 +111,18 @@ def run_once(state, grant_id, request_id, steps, execute, *, target=None):
         "completed_steps": 0,
         "started_at": time.time(),
     }
-    # O_EXCL also prevents a second process from racing the same request ID.
-    flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_BINARY", 0)
-    try:
-        handle = os.open(path, flags, 0o600)
-    except FileExistsError:
-        old = _read_json(path, 4096)
-        if not isinstance(old, dict) or old.get("digest") != digest:
+    old = claim_receipt(
+        path,
+        row,
+        limit=_MAX_RECEIPTS,
+        capacity_error="Desktop FastPath receipt capacity exceeded; renew owner grant",
+    )
+    if old is not None:
+        if old.get("digest") != digest:
             raise PolicyError(
                 "Desktop FastPath request_id reused for different actions"
-            ) from None
+            )
         return _summary(old, request_id)
-    try:
-        with os.fdopen(handle, "w", encoding="ascii") as stream:
-            json.dump(row, stream, ensure_ascii=True)
-            stream.flush()
-            os.fsync(stream.fileno())
-    except Exception as exc:
-        # A partially written receipt must still block replay.
-        raise PolicyError(
-            "Desktop FastPath receipt creation failed; do not retry"
-        ) from exc
 
     try:
         result = execute()

@@ -368,8 +368,7 @@ class DesktopController:
     def _sandbox_monitor(self):
         while not self.closed.wait(1):
             try:
-                self.agent.pump_sandbox_queue_local()
-                self.agent.pump_media_queue_local()
+                self.agent.pump_queues_local()
             except Exception:
                 # Exception text can contain private paths or payloads from a
                 # failed automation job; status is visible outside that job.

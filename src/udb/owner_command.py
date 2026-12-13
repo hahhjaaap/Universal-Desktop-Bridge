@@ -583,6 +583,15 @@ def cloud_agent_lease_held(home: Path) -> bool:
         return True
 
 
+def _wait_for_status(snapshot, ready, wait, clock, pause):
+    deadline = clock() + wait
+    while True:
+        report = snapshot()
+        if ready(report) or clock() >= deadline:
+            return report
+        pause(min(0.3, max(0, deadline - clock())))
+
+
 def start(
     home: Path,
     exe: Path,
@@ -633,20 +642,15 @@ def start(
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                 shell=False,
             )
-        deadline = clock() + wait
-        while True:
-            report = snapshot(home, exe)
-            if (
-                (connect and report.get("cloud_agent_running") is True)
-                or (
-                    not connect
-                    and report["manager_running"]
-                    and report.get("connection_mode") == "offline"
-                )
-                or clock() >= deadline
-            ):
-                return report
-            pause(min(0.3, max(0, deadline - clock())))
+
+        def ready(report):
+            if connect:
+                return report.get("cloud_agent_running") is True
+            return (
+                report["manager_running"] and report.get("connection_mode") == "offline"
+            )
+
+        return _wait_for_status(lambda: snapshot(home, exe), ready, wait, clock, pause)
 
 
 def stop(
@@ -678,12 +682,13 @@ def stop(
             tmp.replace(target)
         finally:
             tmp.unlink(missing_ok=True)
-        deadline = clock() + wait
-        while True:
-            report = snapshot(home, exe)
-            if not report["manager_running"] or clock() >= deadline:
-                return report
-            pause(min(0.3, max(0, deadline - clock())))
+        return _wait_for_status(
+            lambda: snapshot(home, exe),
+            lambda report: not report["manager_running"],
+            wait,
+            clock,
+            pause,
+        )
 
 
 def reconnect(
@@ -708,24 +713,32 @@ def reconnect(
                 "expires": time.time() + 45,
             },
         )
-        deadline = clock() + wait
-        while True:
+
+        def observe():
             result = snapshot(home, exe)
             current = headless_state(home) or {}
-            acknowledged = current.get("reconnect_request") == rid
-            if (
-                acknowledged
-                and not current.get("reconnect_pending", False)
-                and result.get("cloud_agent_running") is True
-            ) or clock() >= deadline:
-                return dict(
-                    result,
-                    reconnect_requested=True,
-                    request_id=rid,
-                    reconnect_acknowledged=acknowledged,
-                    reconnect_pending=current.get("reconnect_pending", False),
-                )
-            pause(min(0.3, max(0, deadline - clock())))
+            return dict(
+                result,
+                reconnect_requested=True,
+                request_id=rid,
+                reconnect_acknowledged=current.get("reconnect_request") == rid,
+                reconnect_pending=current.get("reconnect_pending", False),
+            )
+
+        def ready(report):
+            return (
+                report["reconnect_acknowledged"]
+                and not report["reconnect_pending"]
+                and report.get("cloud_agent_running") is True
+            )
+
+        return _wait_for_status(observe, ready, wait, clock, pause)
+
+
+def _core_worker(home, option):
+    return subprocess.run(
+        worker_command("core", [option, "--home", str(home)]), shell=False
+    ).returncode
 
 
 def main(argv=None):
@@ -749,21 +762,11 @@ def main(argv=None):
                 raise CommandError(
                     "Use udb --access computer in your own interactive terminal."
                 )
-            result = subprocess.run(
-                worker_command(
-                    "core", ["--owner-computer-access", "--home", str(home)]
-                ),
-                shell=False,
-            )
-            if result.returncode:
-                return result.returncode
+            code = _core_worker(home, "--owner-computer-access")
+            if code:
+                return code
         if args.action == "revoke-access":
-            return subprocess.run(
-                worker_command(
-                    "core", ["--revoke-computer-access", "--home", str(home)]
-                ),
-                shell=False,
-            ).returncode
+            return _core_worker(home, "--revoke-computer-access")
         if args.action == "test":
             if os.name != "nt":
                 raise CommandError("The installed-agent test requires Windows.")
@@ -772,9 +775,7 @@ def main(argv=None):
             )
             if not report["manager_running"]:
                 raise CommandError("Run udb before testing the installed agent.")
-            return subprocess.run(
-                worker_command("core", ["--probe", "--home", str(home)]), shell=False
-            ).returncode
+            return _core_worker(home, "--probe")
         if os.name != "nt" and args.action == "start":
             raise CommandError("Starting the Windows application requires Windows.")
         if args.action == "start":

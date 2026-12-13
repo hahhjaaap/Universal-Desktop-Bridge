@@ -22,6 +22,7 @@ from udb.catalog import public_catalog, resolve_call
 from udb.concurrency import MAX_CONCURRENT
 from udb.fleet import FleetRouter, text_result
 from udb.outcomes import native_status, report_outcome
+from udb.protocol import annotate, declared_status, result_status
 from udb.recovery import RecoveringChild
 from udb.resources import fresh
 from udb.transport import (
@@ -171,34 +172,24 @@ def normalized_output(tool: str, result: dict[str, Any]) -> dict[str, Any]:
     """Only backend-authored status can classify a tool call."""
     if not isinstance(result, dict) or not isinstance(result.get("content"), list):
         return result
-    value = copy.deepcopy(result)
-    content = value["content"]
+    # Only the envelope and content list are edited (including bridge_status).
+    # Treat potentially large snapshot rows and image blocks as read-only.
+    content = result["content"]
+    value = dict(result, content=content.copy())
     if value.get("isError") is True:
-        value["content"] = [
-            {"type": "text", "text": f"ERROR | Backend reported a tool error ({tool})"}
-        ] + content
+        value["content"].insert(
+            0,
+            {"type": "text", "text": f"ERROR | Backend reported a tool error ({tool})"},
+        )
         return value
     if tool not in _STATUS_ENVELOPE_TOOLS:
-        # Structured backend reports and UDB metadata are control-plane data.
-        # A terminal's first text block (even a native-looking heading) is not.
-        report = value.get("structuredContent")
-        structured_status = (
-            report_outcome(report).status if isinstance(report, dict) else "PASS"
-        )
-        marker = value.get("_meta")
-        marker = marker.get("udb") if isinstance(marker, dict) else None
-        declared = marker.get("status") if isinstance(marker, dict) else None
-        if "ERROR" in (structured_status, declared):
-            status = "ERROR"
-        elif "RUNNING" in (structured_status, declared):
-            status = "RUNNING"
-        else:
-            return value
-        value["content"] = [
-            {"type": "text", "text": f"{status} | Backend status ({tool})"}
-        ] + content
-        if status == "ERROR":
-            value["isError"] = True
+        status = result_status(result)
+        if status != "PASS":
+            value["content"].insert(
+                0, {"type": "text", "text": f"{status} | Backend status ({tool})"}
+            )
+            if status == "ERROR":
+                value["isError"] = True
         return value
 
     first = next(
@@ -217,21 +208,16 @@ def normalized_output(tool: str, result: dict[str, Any]) -> dict[str, Any]:
     if isinstance(report, dict):
         status, label = report_outcome(report)
     else:
-        marker = value.get("_meta")
-        marker = marker.get("udb") if isinstance(marker, dict) else None
-        explicit = marker.get("status") if isinstance(marker, dict) else None
+        explicit = declared_status(value)
         status = (
             explicit if explicit in ("PASS", "RUNNING", "ERROR") else native or "PASS"
         )
         label = "Backend status envelope" if status != "PASS" else "Tool returned"
 
-    if native == status:
-        if status == "ERROR":
-            value["isError"] = True
-        return value
-    value["content"] = [
-        {"type": "text", "text": f"{status} | {label} ({tool})"}
-    ] + content
+    if native != status:
+        value["content"].insert(
+            0, {"type": "text", "text": f"{status} | {label} ({tool})"}
+        )
     if status == "ERROR":
         value["isError"] = True
     return value
@@ -537,8 +523,6 @@ class UnifiedProxy:
         if self.fleet is not None and name == "fleet_list_computers":
             if arguments:
                 raise ValueError("fleet_list_computers accepts no arguments")
-            from .protocol import annotate
-
             return annotate(text_result(self.fleet.list_computers()))
         if self.fleet is not None and name == "fleet_call":
             if set(arguments) != {"computer_id", "tool", "arguments"}:
@@ -553,8 +537,6 @@ class UnifiedProxy:
             if machine == self.fleet.local_id:
                 return self.call_tool({"name": tool, "arguments": a}, on_sent=on_sent)
             remote_result = self.fleet.invoke(machine, tool, a)
-            from .protocol import annotate
-
             return annotate(normalized_output(tool, remote_result))
         # Refresh tool routing on first invocation. Do not retry side effects.
         if not self.tool_routes:
@@ -601,8 +583,6 @@ class UnifiedProxy:
                         ),
                     }
                 )
-        from .protocol import annotate
-
         return annotate(result)
 
     def handle(self, message: dict[str, Any], tracked=False) -> None:

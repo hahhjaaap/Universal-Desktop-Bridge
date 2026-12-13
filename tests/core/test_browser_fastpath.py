@@ -446,3 +446,64 @@ def test_guarded_click_phase_is_returned_only_as_bounded_metadata_without_replay
     assert cached["replayed"] is False
     assert cached["state"] == "outcome_unknown"
     call.assert_called_once()
+
+
+def test_fastpath_compiles_once_and_reads_one_receipt_after_eviction(
+    engine, monkeypatch
+):
+    compile_once = Mock(wraps=batches.compile_plan)
+    from udb import fastpath
+
+    read = Mock(wraps=fastpath._read_json)
+    dispatch = Mock(return_value={"ok": True})
+    monkeypatch.setattr(batches, "compile_plan", compile_once)
+    monkeypatch.setattr(fastpath, "_read_json", read)
+    monkeypatch.setattr(batches, "dispatch_browser", dispatch)
+    payload = dict(
+        args([{"action": "click", "selector": "#submit"}]), action="fastpath"
+    )
+    result = engine.dispatch("browser", payload)
+    assert result["completed_steps"] == 1 and compile_once.call_count == 1
+    engine.batches.results.clear()
+    read.reset_mock()
+    receipt = engine.dispatch("browser", payload)
+    assert not receipt["replayed"] and not receipt["result_available"]
+    assert "digest" not in receipt and read.call_count == 1
+    assert dispatch.call_count == 1
+
+
+@pytest.mark.parametrize("invalid", ["null", "{", "[]"])
+def test_unreadable_receipt_never_starts_browser_action(engine, monkeypatch, invalid):
+    path = batches.receipt_path(engine.folder, SID, "test-1")
+    path.parent.mkdir(parents=True)
+    path.write_text(invalid)
+    dispatch = Mock()
+    monkeypatch.setattr(batches, "dispatch_browser", dispatch)
+    with pytest.raises(ValueError):
+        engine.dispatch("browser", dict(args(), action="batch"))
+    dispatch.assert_not_called()
+    assert path.read_text() == invalid
+
+
+@pytest.mark.parametrize("mutate", [False, True])
+def test_claim_is_closed_and_mutations_synced_before_first_step(
+    engine, monkeypatch, mutate
+):
+    from udb import fastpath
+
+    sync = Mock(wraps=fastpath.os.fsync)
+    monkeypatch.setattr(fastpath.os, "fsync", sync)
+    steps = [{"action": "read"}]
+    if mutate:
+        steps.append({"action": "click", "selector": "#submit"})
+    path = batches.receipt_path(engine.folder, SID, "test-1")
+    seen = []
+
+    def dispatch(browser, step):
+        seen.append((json.loads(path.read_text())["state"], sync.called))
+        return {"ok": True}
+
+    monkeypatch.setattr(batches, "dispatch_browser", dispatch)
+    result = engine.dispatch("browser", dict(args(steps), action="fastpath"))
+    assert result["state"] == "completed"
+    assert seen == [("running", mutate)] * len(steps)

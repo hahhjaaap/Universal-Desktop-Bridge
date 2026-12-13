@@ -16,7 +16,7 @@ from pathlib import Path
 from xml.sax.saxutils import escape
 
 from .core import PolicyError, canonical, digest, reject_links
-from .desktop_guest import DEMO, validate_steps
+from .desktop_guest import BATCH_ACTIONS, DEMO, UIA_STEPS, validate_steps
 from .sandbox import available, executable, reserve_vm, restore_owned_vm
 from .sandbox_runtime import trusted_python_runtime
 
@@ -264,23 +264,7 @@ def validate_action(
     max_width=0,
     window_id="",
 ):
-    allowed = (
-        "state",
-        "screenshot",
-        "move",
-        "click",
-        "type",
-        "press",
-        "scroll",
-        "open_demo",
-        "snapshot",
-        "wait_for",
-        "element_invoke",
-        "element_set_text",
-        "batch",
-        "app",
-    )
-    if action not in allowed:
+    if action not in (*BATCH_ACTIONS, "screenshot", "open_demo", "batch"):
         raise PolicyError("Unsupported Sandbox desktop action")
     if (
         type(x) is not int
@@ -312,12 +296,12 @@ def validate_action(
     ):
         if not isinstance(item, str) or len(item) > limit or "\0" in item:
             raise PolicyError("Invalid UIA " + field)
-    if action in ("wait_for", "element_invoke", "element_set_text") and not (
-        name or automation_id or control_type
+    if (
+        action in UIA_STEPS
+        and action != "snapshot"
+        and not (name or automation_id or control_type)
     ):
         raise PolicyError("UIA action requires name, automation_id or control_type")
-    if action == "element_set_text" and not isinstance(value, str):
-        raise PolicyError("UIA value must be text")
     if not isinstance(window_id, str) or (
         window_id and not re.fullmatch("[a-f0-9]{32}", window_id)
     ):
@@ -420,14 +404,15 @@ def command(agent, sid, action, **arguments):
         reject_links(path)
         temp = path.with_suffix(".tmp")
         if mailbox_enabled:
-            envelope = {
-                "payload": payload,
-                "sha256": digest(canonical(payload).encode("utf-8")),
-            }
+            # Hash and transmit the same canonical UTF-8 payload, including
+            # non-ASCII text. Only the fixed wrapper and a hex digest are added.
+            data = canonical(payload).encode("utf-8")
+            checksum = digest(data).encode("ascii")
             # Stable existing mapped file: reader ignores transient incomplete content.
-            with path.open("r+", encoding="utf-8", newline="\n") as f:
-                f.seek(0)
-                f.write(canonical(envelope))
+            with path.open("r+b") as f:
+                f.write(b'{"payload":')
+                f.write(data)
+                f.write(b',"sha256":"' + checksum + b'"}')
                 f.truncate()
                 f.flush()
         else:

@@ -139,3 +139,43 @@ def test_jobs_use_same_guest_only_grant(owner, monkeypatch):
     assert r["status"] == "queued_sandbox"
     a.pump_sandbox_queue_local()
     assert len(calls) == 1 and calls[0]["authorization"]
+
+
+def test_two_managers_claim_once(owner, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    agent, _ = owner
+    other = Agent(agent.home)
+    agent.set_sandbox_autonomy_local("demo", True)
+    request = agent.propose_desktop("demo", "One dispatch", 600)
+    calls = []
+    monkeypatch.setattr(desktop_vm, "launch", lambda a, rid, p: calls.append(rid) or {})
+    ready = Barrier(2)
+
+    def tick(manager):
+        ready.wait(timeout=10)
+        manager.pump_queues_local()
+
+    with ThreadPoolExecutor(2) as workers:
+        list(workers.map(tick, [agent, other]))
+    assert calls == [request["request_id"]]
+    assert agent.request_status(calls[0])["status"] == "started"
+
+
+def test_revoke_after_claim_prevents_dispatch(owner, monkeypatch):
+    agent, _ = owner
+    agent.set_sandbox_autonomy_local("demo", True)
+    request = agent.propose_desktop("demo", "Revoke before dispatch", 600)
+    claim = agent._claim_queued
+
+    def revoke(queue):
+        result = claim(queue)
+        if result:
+            agent.set_sandbox_autonomy_local("demo", False)
+        return result
+
+    monkeypatch.setattr(agent, "_claim_queued", revoke)
+    monkeypatch.setattr(desktop_vm, "launch", lambda *a: pytest.fail("revoked"))
+    agent.pump_queues_local()
+    assert agent.request_status(request["request_id"])["status"] == "failed"

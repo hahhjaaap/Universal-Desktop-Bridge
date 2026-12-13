@@ -64,7 +64,8 @@ def desktop(tmp_path):
     return agent, sid, source, output
 
 
-def test_host_writes_stable_mailbox_and_verifies_hash(desktop, monkeypatch):
+@pytest.mark.parametrize("text", ["guest message", 'Bàn phím "\n" 🖱'])
+def test_host_writes_stable_mailbox_and_verifies_hash(desktop, monkeypatch, text):
     agent, sid, source, output = desktop
     requests = []
 
@@ -73,13 +74,19 @@ def test_host_writes_stable_mailbox_and_verifies_hash(desktop, monkeypatch):
         payload = guest.read_command_mailbox(path)
         assert payload is not None
         assert payload["session_id"] == sid and payload["action"] == "type"
+        assert payload["text"] == text
+        checksum = hashlib.sha256(canonical(payload).encode()).hexdigest()
+        assert (
+            path.read_bytes()
+            == canonical({"payload": payload, "sha256": checksum}).encode()
+        )
         requests.append(payload["request_id"])
         (output / "replies" / (payload["request_id"] + ".json")).write_text(
             canonical({"ok": True, "state": {"title": "demo"}})
         )
 
     monkeypatch.setattr(vm.time, "sleep", simulate_guest)
-    assert vm.command(agent, sid, "type", text="guest message")["ok"]
+    assert vm.command(agent, sid, "type", text=text)["ok"]
     assert len(requests) == 1
     assert (
         guest.read_command_mailbox(source / "command-mailbox.json")["request_id"]

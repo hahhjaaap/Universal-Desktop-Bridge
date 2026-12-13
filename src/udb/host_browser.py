@@ -741,32 +741,24 @@ class Browser(BrowserInputMixin):
         for target in page_targets:
             tab = target["targetId"]
             safe_url = self._safe_page_url(target.get("url", ""))
-            if not safe_url:
-                self.tabs.pop(tab, None)
-                getattr(self, "_identity_contexts", {}).pop(tab, None)
-                try:
-                    self.call("Target.closeTarget", dict(targetId=tab), timeout=2)
-                except Exception:
-                    pass
-                continue
-            safe_pages[tab] = safe_url
-            if tab in self.tabs:
-                continue
-            # Popups created by pages in our private profile are adopted up to
-            # the same cap as explicitly opened tabs.
-            if len(self.tabs) >= LIMITS["max_tabs"]:
-                try:
-                    self.call("Target.closeTarget", dict(targetId=tab), timeout=2)
-                except Exception:
-                    pass
-                continue
+            if safe_url:
+                safe_pages[tab] = safe_url
+                if tab in self.tabs:
+                    continue
+                # Adopt private-profile popups up to the explicit tab cap.
+                if len(self.tabs) < LIMITS["max_tabs"]:
+                    try:
+                        self.attach(tab)
+                        continue
+                    except Exception:
+                        pass
+            # Never keep unsupported, over-limit or partially attached pages.
+            self.tabs.pop(tab, None)
+            getattr(self, "_identity_contexts", {}).pop(tab, None)
             try:
-                self.attach(tab)
+                self.call("Target.closeTarget", dict(targetId=tab), timeout=2)
             except Exception:
-                try:
-                    self.call("Target.closeTarget", dict(targetId=tab), timeout=2)
-                except Exception:
-                    pass
+                pass
         return [
             dict(
                 tab_id=t["targetId"],
@@ -939,30 +931,25 @@ class Browser(BrowserInputMixin):
         if contexts is None:
             contexts = {}
             self._identity_contexts = contexts
+
+        def evaluate_identity(context_id, expression):
+            result = self.call(
+                "Runtime.evaluate",
+                dict(expression=expression, contextId=context_id, returnByValue=True),
+                session,
+                timeout=2,
+            )
+            if result.get("exceptionDetails"):
+                raise PolicyError("Browser identity context is unavailable")
+
+        move = ""
+        if x is not None and y is not None:
+            move = f"globalThis.__udbMovePointer({json.dumps(float(x))},{json.dumps(float(y))});"
         context_id = contexts.get(tab)
         if context_id is not None:
-            if x is None or y is None:
-                return True
             try:
-                expression = (
-                    "globalThis.__udbMovePointer("
-                    + json.dumps(float(x))
-                    + ","
-                    + json.dumps(float(y))
-                    + ");"
-                )
-                result = self.call(
-                    "Runtime.evaluate",
-                    dict(
-                        expression=expression,
-                        contextId=context_id,
-                        returnByValue=True,
-                    ),
-                    session,
-                    timeout=2,
-                )
-                if result.get("exceptionDetails"):
-                    raise PolicyError("Browser identity context is unavailable")
+                if move:
+                    evaluate_identity(context_id, move)
                 return True
             except PolicyError as exc:
                 if not self._is_transient_context_error(exc):
@@ -977,27 +964,9 @@ class Browser(BrowserInputMixin):
                 dict(frameId=frame, worldName="UDBIdentity"),
                 session,
             )["executionContextId"]
-            expression = self.identity_script()
-            if x is not None and y is not None:
-                expression += (
-                    ";globalThis.__udbMovePointer("
-                    + json.dumps(float(x))
-                    + ","
-                    + json.dumps(float(y))
-                    + ");"
-                )
-            result = self.call(
-                "Runtime.evaluate",
-                dict(
-                    expression=expression,
-                    contextId=context_id,
-                    returnByValue=True,
-                ),
-                session,
-                timeout=2,
+            evaluate_identity(
+                context_id, self.identity_script() + (";" + move if move else "")
             )
-            if result.get("exceptionDetails"):
-                raise PolicyError("Browser identity installation failed")
             contexts[tab] = context_id
         except (PolicyError, KeyError):
             return False
@@ -1083,7 +1052,9 @@ class Browser(BrowserInputMixin):
             )
             return dict(ok=True, clicked=True, replay_safe=False, **navigation)
 
-        select_body = SELECT_OPTION_SCRIPT.replace("__VALUE__", json.dumps(value))
+        if operation in ("fill", "select_option"):
+            encoded_value = json.dumps(value)
+            select_body = SELECT_OPTION_SCRIPT.replace("__VALUE__", encoded_value)
         if operation == "fill":
             body = (
                 "if(e.tagName==='SELECT'){"
@@ -1095,7 +1066,7 @@ class Browser(BrowserInputMixin):
                 if(!['INPUT','TEXTAREA'].includes(e.tagName)||e.type==='file'||['button','submit','reset','checkbox','radio','hidden','image'].includes((e.type||'').toLowerCase()))return {ok:false,error:'unsupported_control'};
                 e.focus();const p=e.tagName==='INPUT'?HTMLInputElement.prototype:HTMLTextAreaElement.prototype;Object.getOwnPropertyDescriptor(p,'value').set.call(e,__VALUE__);}
               e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));return {ok:true};""".replace(
-                    "__VALUE__", json.dumps(value)
+                    "__VALUE__", encoded_value
                 )
             )
         elif operation == "select_option":

@@ -1,4 +1,4 @@
-"""Bounded, declarative FastPath planning for an already owned UDB browser.
+"""Bounded browser planning and common FastPath receipt and evidence checks.
 
 FastPath never runs caller JavaScript, OS commands, or alternate browser
 profiles. It reuses BatchRunner's durable one-shot receipts, owner permission
@@ -8,10 +8,13 @@ order; page mutations still execute serially.
 
 from __future__ import annotations
 
+import json
+import os
 import re
 from dataclasses import dataclass
 
-from .core import PolicyError
+from .core import PolicyError, reject_links
+from .host_client import _read_json
 
 MAX_FASTPATH_STEPS = 12
 PLAN_FIELDS = frozenset(
@@ -80,14 +83,16 @@ def _click_postcondition(raw, arguments):
     return {"selector": raw["selector"], "text": expected, "timeout_ms": timeout}
 
 
-def _scalar(value):
+def bounded_scalar(
+    value, error="FastPath expected value must be bounded bool/int/text"
+):
     if type(value) is bool:
         return value
     if type(value) is int and -1000000000 <= value <= 1000000000:
         return value
     if type(value) is str and len(value) <= 160:
         return value
-    raise PolicyError("FastPath expected value must be bounded bool/int/text")
+    raise PolicyError(error)
 
 
 def _predicate(raw, *, previous, dependency):
@@ -105,7 +110,7 @@ def _predicate(raw, *, previous, dependency):
     return {
         **({"step_id": raw["step_id"]} if previous else {}),
         "field": raw["field"],
-        "equals": _scalar(raw["equals"]),
+        "equals": bounded_scalar(raw["equals"]),
     }
 
 
@@ -194,6 +199,14 @@ def matches(payload, predicate):
     return _same(payload[predicate["field"]], predicate["equals"])
 
 
+def verified(payload, predicate):
+    """A missing observation cannot verify a completed action."""
+    try:
+        return matches(payload, predicate)
+    except PolicyError:
+        return False
+
+
 def gate(step, observations):
     """Return True to execute or False to skip; missing evidence fails closed."""
     for parent in step.depends_on:
@@ -214,3 +227,42 @@ def gate(step, observations):
 
 def is_mutation(action):
     return action not in READ_ONLY
+
+
+def claim_receipt(path, row, *, limit, capacity_error, sync=True):
+    """Return the previous record, or None after an exclusive durable claim.
+
+    Callers own the namespace, digest format, grant checks and result semantics.
+    Never delete an incomplete record or fall through to execution on a read error.
+    """
+
+    def existing():
+        previous = _read_json(path, 4096)
+        if not isinstance(previous, dict):
+            raise PolicyError("Invalid FastPath receipt; do not replay actions")
+        return previous
+
+    try:
+        return existing()
+    except FileNotFoundError:
+        pass
+    path.parent.mkdir(parents=True, exist_ok=True)
+    reject_links(path.parent)
+    reject_links(path)
+    with os.scandir(path.parent) as entries:
+        if sum(entry.name.endswith(".json") for entry in entries) >= limit:
+            raise PolicyError(capacity_error)
+    flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_BINARY", 0)
+    try:
+        handle = os.open(path, flags, 0o600)
+    except FileExistsError:
+        return existing()
+    try:
+        with os.fdopen(handle, "w", encoding="ascii") as stream:
+            stream.write(json.dumps(row, ensure_ascii=True))
+            if sync:
+                stream.flush()
+                os.fsync(stream.fileno())
+    except Exception as exc:
+        raise PolicyError("FastPath receipt creation failed; do not retry") from exc
+    return None

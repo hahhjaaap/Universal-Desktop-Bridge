@@ -28,6 +28,7 @@ from .config import serve_options
 from .launcher import child_environment, command
 from .pipe_io import line_reader
 from .remote_task_scheduler import (
+    READ_TOOLS,
     DeviceTaskScheduler,
     ResourceBusyError,
     resource_for_rpc,
@@ -48,19 +49,6 @@ _STATUS_LOCK_WAIT_SECONDS = 6.0
 _HEARTBEAT_IDLE_SECONDS = 30
 _HEARTBEAT_PONG_SECONDS = 15
 _HEARTBEAT_PAYLOAD = b"udb-live"
-_REMOTE_READ_TOOLS = frozenset(
-    {
-        "bridge_status",
-        "list_projects",
-        "list_files",
-        "read_file",
-        "search_files",
-        "check_python_syntax",
-        # Scheduling only. These retain their separate owner grants.
-        "host_status",
-        "computer_status",
-    }
-)
 
 
 def worker_profile() -> str:
@@ -93,7 +81,7 @@ def cloud_rpc_worker_limit() -> int:
 
 def is_parallel_read_rpc(rpc: dict) -> bool:
     return rpc["method"] in {"initialize", "ping", "tools/list"} or (
-        rpc["method"] == "tools/call" and rpc["params"]["name"] in _REMOTE_READ_TOOLS
+        rpc["method"] == "tools/call" and rpc["params"]["name"] in READ_TOOLS
     )
 
 
@@ -140,6 +128,14 @@ def valid_remote_rpc(rpc: object) -> bool:
     return True
 
 
+def rejected(rpc, error):
+    return {
+        "jsonrpc": "2.0",
+        "id": rpc.get("id") if isinstance(rpc, dict) else None,
+        "error": {"code": -32000, "message": error},
+    }
+
+
 def encode_relay_result(relay_id: str, reply: dict) -> str:
     """Bound the complete WebSocket envelope, not just the inner stdio reply.
 
@@ -150,11 +146,7 @@ def encode_relay_result(relay_id: str, reply: dict) -> str:
     wire = ascii_json({"kind": "rpc_result", "id": relay_id, "rpc": reply})
     if len(wire) <= _MAX_FRAME:
         return wire
-    error = {
-        "jsonrpc": "2.0",
-        "id": reply.get("id") if isinstance(reply, dict) else None,
-        "error": {"code": -32000, "message": "ResponseTooLarge"},
-    }
+    error = rejected(reply, "ResponseTooLarge")
     bounded = ascii_json({"kind": "rpc_result", "id": relay_id, "rpc": error})
     if len(bounded) > _MAX_FRAME:
         raise ValueError("RPC response ID exceeds relay frame limit")
@@ -438,10 +430,22 @@ class ParallelLocalProxies:
                 cancelled=cancelled,
             )
 
-    def _call_and_guard(self, proxy, rpc: dict):
+    def _new_proxy(self):
+        try:
+            proxy = LocalProxy(self.settings)
+        except OSError:
+            self.failed.set()
+            raise
+        with self.lock:
+            self.proxies.append(proxy)
+        return proxy
+
+    def _call_and_guard(self, proxy, rpc: dict, **kwargs):
         try:
             with perf.rpc_scope(rpc.get("id")):
-                return perf.timed_call("cloud.local_rpc", "execution", proxy.call, rpc)
+                return perf.timed_call(
+                    "cloud.local_rpc", "execution", proxy.call, rpc, **kwargs
+                )
         except (RuntimeError, TimeoutError, ValueError):
             # An unknown mutating outcome must poison this whole connection.
             child = getattr(proxy, "process", None)
@@ -484,89 +488,56 @@ class ParallelLocalProxies:
                 # Re-check after a queued status request acquires the lock.
                 if self.failed.is_set():
                     raise RuntimeError("Cloud RPC pool is unavailable")
-                proxy = self.status_proxy
-                if proxy is None:
-                    try:
-                        proxy = LocalProxy(self.settings)
-                    except OSError:
-                        self.failed.set()
-                        raise
-                    self.status_proxy = proxy
-                    with self.lock:
-                        self.proxies.append(proxy)
-                return self._call_and_guard(proxy, rpc)
+                if self.status_proxy is None:
+                    self.status_proxy = self._new_proxy()
+                return self._call_and_guard(self.status_proxy, rpc)
             finally:
                 self.status_lock.release()
 
         desktop = kind == "desktop"
         proxy = self.desktop_proxy if desktop else getattr(self.local, "proxy", None)
         if proxy is None:
-            try:
-                proxy = LocalProxy(self.settings)
-            except OSError:
-                self.failed.set()
-                raise
+            proxy = self._new_proxy()
             if desktop:
                 self.desktop_proxy = proxy
             else:
                 self.local.proxy = proxy
-            with self.lock:
-                self.proxies.append(proxy)
         if self.failed.is_set():
             raise RuntimeError("Cloud RPC pool is unavailable")
-        if desktop and isinstance(params, dict):
-            from .desktop_timeline import is_timeline
-
-            args = params.get("arguments")
-            if (
-                isinstance(args, dict)
-                and args.get("action") == "fastpath"
-                and is_timeline(args.get("steps"))
-            ):
+        if not desktop or not is_timed_rpc(rpc):
+            return self._call_and_guard(proxy, rpc)
+        with self.lock:
+            if self.closed or self.desktop_disconnected:
+                raise RuntimeError("Desktop connection closed")
+            self.timed_proxy = proxy
+        try:
+            if cancelled is None:
+                return self._call_and_guard(proxy, rpc)
+            return self._call_and_guard(proxy, rpc, cancelled=cancelled)
+        except TimedCallCancelled:
+            # EOF drains the watchdog. A cancelled worker cannot be reused.
+            try:
+                proxy.close()
+            except Exception:
+                self.failed.set()
+                raise
+            finally:
                 with self.lock:
-                    if self.closed or self.desktop_disconnected:
-                        raise RuntimeError("Desktop connection closed")
-                    self.timed_proxy = proxy
-                try:
-                    if cancelled is None:
-                        return self._call_and_guard(proxy, rpc)
-                    try:
-                        return proxy.call(rpc, cancelled=cancelled)
-                    except TimedCallCancelled:
-                        # EOF drains the desktop worker and its watchdog. Do
-                        # not reuse its pipe, and do not replay the operation.
-                        try:
-                            proxy.close()
-                        except Exception:
-                            self.failed.set()
-                            raise
-                        finally:
-                            with self.lock:
-                                self.desktop_proxy = None
-                                if proxy in self.proxies:
-                                    self.proxies.remove(proxy)
-                        return {
-                            "jsonrpc": "2.0",
-                            "id": rpc["id"],
-                            "error": {
-                                "code": -32002,
-                                "message": "Operation cancelled; inspect state before retrying",
-                                "data": {
-                                    "reason": "outcome_unknown_do_not_retry_mutations"
-                                },
-                            },
-                        }
-                    except (RuntimeError, TimeoutError, ValueError):
-                        child = getattr(proxy, "process", None)
-                        if proxy.unusable or (
-                            child is not None and child.poll() is not None
-                        ):
-                            self.failed.set()
-                        raise
-                finally:
-                    with self.lock:
-                        self.timed_proxy = None
-        return self._call_and_guard(proxy, rpc)
+                    self.desktop_proxy = None
+                    if proxy in self.proxies:
+                        self.proxies.remove(proxy)
+            return {
+                "jsonrpc": "2.0",
+                "id": rpc["id"],
+                "error": {
+                    "code": -32002,
+                    "message": "Operation cancelled; inspect state before retrying",
+                    "data": {"reason": "outcome_unknown_do_not_retry_mutations"},
+                },
+            }
+        finally:
+            with self.lock:
+                self.timed_proxy = None
 
     def submit(
         self, rpc: dict, resource_kind=None, *, prewarm_status=False, cancelled=None
@@ -763,13 +734,6 @@ def _run_paired(settings) -> int:
                     with lock:
                         socket.send(encode_relay_result(relay_id, reply))
 
-                def rejected(rpc, error):
-                    return {
-                        "jsonrpc": "2.0",
-                        "id": rpc.get("id") if isinstance(rpc, dict) else None,
-                        "error": {"code": -32000, "message": error},
-                    }
-
                 def finished(
                     future,
                     relay_id,
@@ -840,7 +804,12 @@ def _run_paired(settings) -> int:
                             break
                         if (
                             not isinstance(frame, str)
-                            or len(frame.encode("utf-8")) > _MAX_FRAME
+                            or (
+                                len(frame)
+                                if frame.isascii()
+                                else len(frame.encode("utf-8"))
+                            )
+                            > _MAX_FRAME
                         ):
                             break
                         try:

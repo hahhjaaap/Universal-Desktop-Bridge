@@ -109,7 +109,7 @@ def test_media_queue_worker_never_bypasses_allowlist(owner, monkeypatch):
 
     monkeypatch.setattr(media, "run_download", fake_download)
     req = media.propose(a, "https://ynvideo.kshunze.com/path/item.m3u8", "item.mp4")
-    a.pump_media_queue_local()
+    a.pump_queues_local()
     a._media_thread.join(timeout=3)
     status = a.request_status(req["request_id"])
     assert status["status"] == "applied"

@@ -7,6 +7,7 @@ Window IDs are observations with a short lifetime, not arbitrary HWND inputs.
 from __future__ import annotations
 
 import ctypes
+import inspect
 import json
 import os
 import re
@@ -21,8 +22,63 @@ from . import _accelerate
 from . import hyperspeed_perf as perf
 from .computer_capture import encode_bgrx_png as encode_bgrx_png
 from .core import PolicyError
-from .desktop_guest import InputEvent, KeyInput, MouseInput
-from .windows_actions import DESKTOP_ACTIONS, UIA_ACTIONS
+from .desktop_guest import (
+    VIRTUAL_KEYS,
+    InputEvent,
+    key_input,
+    mouse_input,
+    unicode_events,
+)
+from .windows_actions import DESKTOP_ACTIONS, READ_ACTIONS, UIA_ACTIONS
+
+_STEP_META = frozenset(
+    {
+        "when",
+        "verify",
+        "depends_on",
+        "return_result",
+        "window_ref",
+        "element_ref",
+    }
+)
+_EVIDENCE = frozenset(
+    {
+        "ok",
+        "state",
+        "visible",
+        "enabled",
+        "exists",
+        "found",
+        "foreground",
+        "frame_id",
+        "matched",
+        "paused",
+        "checked",
+        "selected",
+        "changed",
+        "clicked",
+        "injected",
+        "requested",
+        "closed_observed",
+        "timed_out",
+        "truncated",
+        "text",
+    }
+)
+_NON_BATCH = frozenset(
+    {
+        "list",
+        "batch",
+        "fastpath",
+        "screenshot",
+        "displays",
+        "open_chatgpt",
+        "verified_submit",
+        "chatgpt_roundtrip",
+        "chatgpt_read_reply",
+    }
+)
+_WINDOW_LOCATORS = ("find_window", "wait_window")
 
 _UIA_HELPER = Path(__file__).with_name("computer_uia.ps1")
 _POINTER_ACTIONS = frozenset({"click", "scroll", "mouse_move", "drag"})
@@ -665,11 +721,7 @@ class Desktop:
                 raise PartialInputAccepted(message, inserted)
             raise PolicyError(message)
 
-    def key(self, vk=0, scan=0, flags=0):
-        event = InputEvent()
-        event.type = 1
-        event.data.ki = KeyInput(vk, scan, flags, 0, 0)
-        return event
+    key = staticmethod(key_input)
 
     def _unicode_events(self, data):
         native = _accelerate.native
@@ -677,11 +729,7 @@ class Desktop:
             return (InputEvent * len(data)).from_buffer_copy(
                 native.unicode_events(data)
             )
-        events = []
-        for i in range(0, len(data), 2):
-            unit = int.from_bytes(data[i : i + 2], "little")
-            events.extend([self.key(scan=unit, flags=4), self.key(scan=unit, flags=6)])
-        return events
+        return unicode_events(data, self.key)
 
     @staticmethod
     def _mouse_events(flags):
@@ -690,13 +738,7 @@ class Desktop:
             return (InputEvent * len(flags)).from_buffer_copy(
                 native.mouse_events(flags)
             )
-        events = []
-        for flag, data in flags:
-            event = InputEvent()
-            event.type = 0
-            event.data.mi = MouseInput(0, 0, data, flag, 0, 0)
-            events.append(event)
-        return events
+        return [mouse_input(flag, data) for flag, data in flags]
 
     def uia(
         self,
@@ -881,19 +923,11 @@ class Desktop:
                 if control
                 else {"state": "unavailable", "exclusive": False}
             )
-        if control and action not in {
-            "list",
-            "displays",
-            "snapshot",
-            "find_control",
-            "screenshot",
-            "frame_state",
-            "wait_for",
-            "batch",
-            "fastpath",
-            "read_text",
-            "chatgpt_read_reply",
-        }:
+        if (
+            control
+            and action not in READ_ACTIONS
+            and action not in ("screenshot", "batch", "fastpath")
+        ):
             control.check()
         if action == "list":
             return self.listing()
@@ -935,26 +969,15 @@ class Desktop:
         hwnd = self.resolve(
             window_id,
             focus=not expected_frame
+            and action not in UIA_ACTIONS
             and action
             not in (
                 "screenshot",
                 "frame_state",
-                "snapshot",
-                "find_control",
-                "set_value",
-                "invoke",
-                "uia_focus",
-                "wait_for",
                 "move_window",
                 "resize_window",
                 "window_state",
                 "close_window",
-                "read_text",
-                "set_checked",
-                "select",
-                "expand",
-                "collapse",
-                "scroll_into_view",
                 "chatgpt_read_reply",
             ),
         )
@@ -1031,29 +1054,7 @@ class Desktop:
                 self.send(hwnd, self._unicode_events(data[at : at + 64]))
             return dict(injected_characters=len(text), verified_application_text=False)
         if action == "key":
-            names = {
-                "CTRL": 17,
-                "ALT": 18,
-                "SHIFT": 16,
-                "ENTER": 13,
-                "TAB": 9,
-                "ESC": 27,
-                "BACKSPACE": 8,
-                "DELETE": 46,
-                "HOME": 36,
-                "END": 35,
-                "LEFT": 37,
-                "UP": 38,
-                "RIGHT": 39,
-                "DOWN": 40,
-                "SPACE": 32,
-                "WIN": 91,
-                "PAGEUP": 33,
-                "PAGEDOWN": 34,
-            }
-            names.update({chr(n): n for n in range(65, 91)})
-            names.update({str(n): 48 + n for n in range(10)})
-            names.update({"F" + str(n): 111 + n for n in range(1, 13)})
+            names = VIRTUAL_KEYS
             parts = key.upper().split("+")
             if not 1 <= len(parts) <= 4 or any(k not in names for k in parts):
                 raise PolicyError("Unsupported key chord")
@@ -1122,9 +1123,7 @@ class Desktop:
             except PartialInputAccepted as exc:
                 # Only release a button whose down event was actually accepted.
                 if action == "click" and exc.accepted % 2 == 1:
-                    e = InputEvent()
-                    e.type = 0
-                    e.data.mi = MouseInput(0, 0, 0, up, 0, 0)
+                    e = mouse_input(up)
                     self.u.SendInput(1, (InputEvent * 1)(e), ctypes.sizeof(InputEvent))
                 raise
             return dict(injected=True, verified_application_result=False)
@@ -1186,6 +1185,14 @@ class Desktop:
                 "Window locator needs pid/class_name and exact title or title_prefix (min 8 chars)"
             )
 
+    # Derive the accepted options once, not once per plan. Never pass a
+    # caller-supplied self or nested steps through to the dispatcher.
+    _STEP_FIELDS = _STEP_META.union(inspect.signature(_dispatch).parameters) - {
+        "self",
+        "steps",
+    }
+    _OPTION_FIELDS = tuple(inspect.signature(validate_options).parameters)[1:]
+
     def batch(self, window_id, steps, *, fastpath=False):
         """Execute one bounded desktop workflow without extra remote round trips.
 
@@ -1196,102 +1203,20 @@ class Desktop:
         """
         if not isinstance(steps, list) or not 1 <= len(steps) <= 12:
             raise PolicyError("Batch needs 1..12 steps")
-        import inspect
-
-        metadata = frozenset(
-            {
-                "when",
-                "verify",
-                "depends_on",
-                "return_result",
-                "window_ref",
-                "element_ref",
-            }
-        )
-        evidence_fields = frozenset(
-            {
-                "ok",
-                "state",
-                "visible",
-                "enabled",
-                "exists",
-                "found",
-                "foreground",
-                "frame_id",
-                "matched",
-                "paused",
-                "checked",
-                "selected",
-                "changed",
-                "clicked",
-                "injected",
-                "requested",
-                "closed_observed",
-                "timed_out",
-                "truncated",
-                "text",
-            }
-        )
-        fields = set(inspect.signature(self._dispatch).parameters) - {"steps"}
-        forbidden = {
-            "list",
-            "batch",
-            "fastpath",
-            "screenshot",
-            "displays",
-            "open_chatgpt",
-            "verified_submit",
-            "chatgpt_roundtrip",
-            "chatgpt_read_reply",
-        }
-
-        if not fastpath:
-            # The older batch deliberately retains its existing navigation boundary.
-            forbidden.add("open_chrome_tab")
-
-        def validate_predicate(value, *, current, previous):
-            allowed = (
-                {"field", "equals", "step_index"}
-                if previous
-                else {
-                    "field",
-                    "equals",
-                }
-            )
-            if not isinstance(value, dict) or set(value) != allowed:
-                raise PolicyError("Invalid desktop batch evidence predicate")
-            if (
-                not isinstance(value["field"], str)
-                or value["field"] not in evidence_fields
-            ):
-                raise PolicyError("Unsupported desktop batch observation field")
-            expected = value["equals"]
-            if not (
-                type(expected) is bool
-                or type(expected) is int
-                and -1000000000 <= expected <= 1000000000
-                or type(expected) is str
-                and len(expected) <= 160
-            ):
-                raise PolicyError("Desktop batch expected value must be bounded")
-            if previous and (
-                type(value["step_index"]) is not int
-                or not 0 <= value["step_index"] < current
-            ):
-                raise PolicyError("Desktop batch guards require an earlier step")
+        from .fastpath import bounded_scalar
 
         # Validate the entire plan before sending any Windows input.
         for index, row in enumerate(steps):
             if not isinstance(row, dict) or not isinstance(row.get("action"), str):
                 raise PolicyError("Invalid desktop batch step")
-            if row["action"] in ("find_window", "wait_window"):
+            if row["action"] in _WINDOW_LOCATORS:
                 allowed = {"action", "pid", "class_name", "title", "title_prefix"}
                 if row["action"] == "wait_window":
                     allowed.add("wait_ms")
                     duration = row.get("wait_ms", 1000)
                     if type(duration) is not int or not 0 <= duration <= 10000:
                         raise PolicyError("wait_window requires wait_ms 0..10000")
-                if set(row) - metadata - allowed or "window_ref" in row:
+                if row.keys() - _STEP_META - allowed or "window_ref" in row:
                     raise PolicyError("Invalid window locator step")
                 self._validate_window_locator(row)
             elif row["action"] == "find_control":
@@ -1305,7 +1230,7 @@ class Desktop:
                 }
                 if (
                     not fastpath
-                    or set(row) - allowed - metadata
+                    or row.keys() - allowed - _STEP_META
                     or type(row.get("text")) is not str
                     or not 4 <= len(row["text"]) <= 160
                     or not (row.get("name") or row.get("automation_id"))
@@ -1319,35 +1244,24 @@ class Desktop:
                     raise PolicyError("Invalid bounded semantic control discovery")
             else:
                 if (
-                    set(row) - fields - metadata
-                    or row["action"] in forbidden
-                    or "action" not in row
+                    not row.keys() <= self._STEP_FIELDS
+                    or row["action"] in _NON_BATCH
+                    or not fastpath
+                    and row["action"] == "open_chrome_tab"
                 ):
                     raise PolicyError(
                         "Invalid/nested batch step; capture/list separately"
                     )
                 self.validate_options(
                     row["action"],
-                    **{
-                        k: row[k]
-                        for k in (
-                            "button",
-                            "clicks",
-                            "duration_ms",
-                            "horizontal",
-                            "wait_ms",
-                            "condition",
-                            "expected_frame",
-                        )
-                        if k in row
-                    },
+                    **{key: row[key] for key in self._OPTION_FIELDS if key in row},
                 )
             if "window_ref" in row:
                 ref = row["window_ref"]
                 if (
                     type(ref) is not int
                     or not 0 <= ref < index
-                    or steps[ref]["action"] not in ("find_window", "wait_window")
+                    or steps[ref]["action"] not in _WINDOW_LOCATORS
                     or "window_id" in row
                 ):
                     raise PolicyError(
@@ -1370,10 +1284,30 @@ class Desktop:
                     raise PolicyError(
                         "element_ref must invoke one earlier same-window find_control"
                     )
-            if "when" in row:
-                validate_predicate(row["when"], current=index, previous=True)
-            if "verify" in row:
-                validate_predicate(row["verify"], current=index, previous=False)
+            for guard in ("when", "verify"):
+                if guard not in row:
+                    continue
+                value = row[guard]
+                allowed = (
+                    {"field", "equals", "step_index"}
+                    if guard == "when"
+                    else {"field", "equals"}
+                )
+                if not isinstance(value, dict) or value.keys() != allowed:
+                    raise PolicyError("Invalid desktop batch evidence predicate")
+                if (
+                    not isinstance(value["field"], str)
+                    or value["field"] not in _EVIDENCE
+                ):
+                    raise PolicyError("Unsupported desktop batch observation field")
+                bounded_scalar(
+                    value["equals"], "Desktop batch expected value must be bounded"
+                )
+                if guard == "when" and (
+                    type(value["step_index"]) is not int
+                    or not 0 <= value["step_index"] < index
+                ):
+                    raise PolicyError("Desktop batch guards require an earlier step")
             if "return_result" in row and type(row["return_result"]) is not bool:
                 raise PolicyError("Desktop batch return_result must be boolean")
             parents = row.get("depends_on", [])
@@ -1419,117 +1353,69 @@ class Desktop:
                     worker.close()
 
     def _run_validated_batch(self, window_id, steps):
-        from .fastpath import matches
-        from .windows_actions import READ_ACTIONS
+        from .fastpath import matches, verified
 
-        metadata = frozenset(
-            {
-                "when",
-                "verify",
-                "depends_on",
-                "return_result",
-                "window_ref",
-                "element_ref",
-            }
-        )
         deadline = time.monotonic() + 20
         results = []
         observations = {}
         completed = 0
         mutations_attempted = False
         for index, row in enumerate(steps):
-            mutating = row["action"] not in READ_ACTIONS and row["action"] not in (
-                "find_window",
-                "wait_window",
-            )
+            action = row["action"]
+            mutating = action not in READ_ACTIONS and action not in _WINDOW_LOCATORS
             attempted = False
             try:
                 if time.monotonic() > deadline:
                     raise PolicyError("Batch time budget exceeded")
-                if any(
-                    observations[parent] is None for parent in row.get("depends_on", [])
+                skip = any(
+                    observations[parent] is None for parent in row.get("depends_on", ())
+                )
+                if not skip and "when" in row:
+                    condition = row["when"]
+                    previous = observations[condition["step_index"]]
+                    skip = previous is None or not matches(previous, condition)
+                if skip or any(
+                    not (observations[row[key]] or {}).get("found")
+                    for key in ("window_ref", "element_ref")
+                    if key in row
                 ):
                     observations[index] = None
                     results.append({"index": index, "skipped": True})
                     continue
-                if "when" in row:
-                    previous = row["when"]["step_index"]
-                    if observations[previous] is None:
-                        observations[index] = None
-                        results.append({"index": index, "skipped": True})
-                        continue
-                    if not matches(observations[previous], row["when"]):
-                        observations[index] = None
-                        results.append({"index": index, "skipped": True})
-                        continue
-                args = {key: val for key, val in row.items() if key not in metadata}
-                if row["action"] in ("find_window", "wait_window"):
+                args = {key: val for key, val in row.items() if key not in _STEP_META}
+                if action in _WINDOW_LOCATORS:
                     target = (
                         self.wait_window
-                        if row["action"] == "wait_window"
+                        if action == "wait_window"
                         else self.find_window
                     )
-                    value = target(
-                        args["pid"],
-                        args["class_name"],
-                        title=args.get("title"),
-                        title_prefix=args.get("title_prefix"),
-                        **(
-                            {"wait_ms": args.get("wait_ms", 1000)}
-                            if row["action"] == "wait_window"
-                            else {}
-                        ),
-                    )
+                    args.pop("action")
+                    value = target(**args)
                 else:
                     if "window_ref" in row:
-                        located = observations[row["window_ref"]]
-                        if located is None or not located.get("found"):
-                            observations[index] = None
-                            results.append({"index": index, "skipped": True})
-                            continue
-                        args["window_id"] = located["window_id"]
+                        args["window_id"] = observations[row["window_ref"]]["window_id"]
                     else:
                         args.setdefault("window_id", window_id)
                     if "element_ref" in row:
                         selected = observations[row["element_ref"]]
-                        if selected is None or not selected.get("found"):
-                            observations[index] = None
-                            results.append({"index": index, "skipped": True})
-                            continue
                         args.update(
-                            name=selected["name"],
-                            automation_id=selected["automation_id"],
-                            control_type=selected["control_type"],
+                            {
+                                k: selected[k]
+                                for k in ("name", "automation_id", "control_type")
+                            }
                         )
                     attempted = mutating
                     value = self._dispatch(**args)
                     mutations_attempted |= attempted
-                if "verify" in row:
-                    try:
-                        verified = matches(value, row["verify"])
-                    except PolicyError:
-                        verified = False
-                    if not verified:
-                        result = {"index": index, "verified": False}
-                        if row.get("return_result", True):
-                            result["result"] = value
-                        results.append(result)
-                        return {
-                            "ok": False,
-                            "completed_steps": completed,
-                            "failed_index": index,
-                            "error": "Desktop batch verification failed",
-                            "outcome_unknown": attempted,
-                            **({"replay_safe": False} if mutations_attempted else {}),
-                            "results": results,
-                            "rollback": False,
-                        }
-                observations[index] = value
                 item = {"index": index}
                 if row.get("return_result", True):
                     item["result"] = value
                 if "verify" in row:
-                    item["verified"] = True
+                    item["verified"] = verified(value, row["verify"])
+                    if not item["verified"]:
+                        results.append(item)
+                        raise PolicyError("Desktop batch verification failed")
+                observations[index] = value
                 results.append(item)
                 completed += 1
             except (PolicyError, OSError, ValueError, TypeError) as exc:
@@ -1619,9 +1505,7 @@ class Desktop:
             win32api.SetCursorPos((from_x, from_y))
             if getattr(self, "control", None):
                 self.control.note_injected()
-            event = InputEvent()
-            event.type = 0
-            event.data.mi = MouseInput(0, 0, 0, down, 0, 0)
+            event = mouse_input(down)
             if win32api.GetCursorPos() != (from_x, from_y):
                 raise PolicyError("Cursor did not reach drag source")
             self.checked_point(hwnd, from_x, from_y)
@@ -1664,9 +1548,7 @@ class Desktop:
                     raise PolicyError("Cursor did not reach drop point")
         finally:
             if pressed:
-                event = InputEvent()
-                event.type = 0
-                event.data.mi = MouseInput(0, 0, 0, up, 0, 0)
+                event = mouse_input(up)
                 self.u.SendInput(1, (InputEvent * 1)(event), ctypes.sizeof(InputEvent))
         return dict(injected=True, cursor=list(last), verified_application_result=False)
 

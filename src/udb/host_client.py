@@ -80,8 +80,9 @@ def atomic_json(path, value):
     try:
         tmp.write_text(json.dumps(value, ensure_ascii=True), encoding="utf-8")
         tmp.replace(path)
-    finally:
+    except BaseException:
         tmp.unlink(missing_ok=True)
+        raise
 
 
 def read_background_enabled(state):

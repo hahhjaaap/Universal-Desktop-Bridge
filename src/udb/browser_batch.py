@@ -19,7 +19,8 @@ from .browser_click_postcondition import (
     click_with_postcondition,
 )
 from .core import PolicyError, reject_links
-from .fastpath import compile_plan, gate, is_mutation, matches
+from .fastpath import claim_receipt, compile_plan, gate, is_mutation
+from .fastpath import verified as verify_result
 from .host_client import _read_json, atomic_json, enabled
 from .resources import require_capacity
 
@@ -68,12 +69,16 @@ def receipt_path(folder: Path, session_id: str, request_id: str) -> Path:
 
 
 def prepare(args):
+    steps, digest, _ = _prepare(args)
+    return steps, digest
+
+
+def _prepare(args):
     steps = args.get("steps")
     if not isinstance(steps, list) or not 1 <= len(steps) <= 12:
         raise PolicyError("Browser batch requires 1..12 steps")
-    fastpath = args.get("action") == "fastpath"
-    if fastpath:
-        compile_plan(steps, FIELDS)
+    plan = compile_plan(steps, FIELDS) if args.get("action") == "fastpath" else None
+    if plan is not None:
         # The legacy short navigation window is still terminal-only.
         if any(
             step.get("action") == "click"
@@ -97,7 +102,7 @@ def prepare(args):
                     )
     # Preserve the exact old digest for legacy batch receipts.
     envelope = {"tab_id": args.get("tab_id", ""), "steps": steps}
-    if fastpath:
+    if plan is not None:
         envelope["fastpath"] = 1
     raw = json.dumps(
         envelope,
@@ -107,7 +112,7 @@ def prepare(args):
     )
     if len(raw) > 65536:
         raise PolicyError("Browser batch exceeds 64 KiB")
-    return steps, hashlib.sha256(raw.encode()).hexdigest()
+    return steps, hashlib.sha256(raw.encode()).hexdigest(), plan
 
 
 def inspect_receipt(folder, session_id, request_id):
@@ -116,6 +121,10 @@ def inspect_receipt(folder, session_id, request_id):
         value = _read_json(path, 4096)
     except FileNotFoundError:
         return {"request_id": request_id, "state": "unknown", "replayed": False}
+    return _public_receipt(value, request_id)
+
+
+def _public_receipt(value, request_id):
     if not isinstance(value, dict) or value.get("request_id") != request_id:
         raise PolicyError("Invalid batch receipt; do not replay actions")
     return {k: v for k, v in value.items() if k != "digest"} | {"replayed": False}
@@ -143,30 +152,10 @@ class BatchRunner:
     def run(self, service, browser, args):
         sid, rid = args.get("session_id"), args.get("request_id")
         path = receipt_path(service.folder, sid, rid)
-        steps, digest = prepare(args)
-        fastpath = args.get("action") == "fastpath"
-        plan = compile_plan(steps, FIELDS) if fastpath else None
+        steps, digest, plan = _prepare(args)
+        fastpath = plan is not None
         observed = {}
         click_document = None
-        if path.exists():
-            old = _read_json(path, 4096)
-            if old.get("digest") != digest:
-                raise PolicyError("Batch request_id already used for different actions")
-            if (sid, rid) in self.results:
-                return dict(
-                    self.results[(sid, rid)], cached_result=True, replayed=False
-                )
-            return dict(
-                inspect_receipt(service.folder, sid, rid),
-                result_available=False,
-                outcome_unknown=old.get("state") == "running",
-            )
-        path.parent.mkdir(parents=True, exist_ok=True)
-        reject_links(path.parent)
-        if sum(p.suffix == ".json" for p in path.parent.iterdir()) >= 256:
-            raise PolicyError(
-                "Session batch receipt limit reached; close this session before starting another"
-            )
         row = {
             "request_id": rid,
             "digest": digest,
@@ -176,8 +165,31 @@ class BatchRunner:
             "started_at": time.time(),
             "replayed": False,
         }
-        atomic_json(path, row)  # Persist before any page mutation.
+        old = claim_receipt(
+            path,
+            row,
+            limit=256,
+            # Close every record before dispatch. Force a disk sync before any
+            # possible mutation, including one after read-only steps.
+            sync=any(is_mutation(step["action"]) for step in steps),
+            capacity_error="Session batch receipt limit reached; close this session before starting another",
+        )
+        if old is not None:
+            receipt = _public_receipt(old, rid)
+            if old.get("digest") != digest:
+                raise PolicyError("Batch request_id already used for different actions")
+            if (sid, rid) in self.results:
+                return dict(
+                    self.results[(sid, rid)], cached_result=True, replayed=False
+                )
+            return dict(
+                receipt,
+                result_available=False,
+                outcome_unknown=old.get("state") == "running",
+            )
         results = []
+        tab = args.get("tab_id", "")
+        flag = path.with_suffix(".cancel")
         started = time.monotonic()
         deadline = min(getattr(browser, "deadline", started + 20), started + 20)
         state = "completed"
@@ -191,7 +203,6 @@ class BatchRunner:
                     "completed_steps": index,
                     "total_steps": len(steps),
                 }
-                flag = path.with_suffix(".cancel")
                 reject_links(flag)
                 cancelled = False
                 if flag.exists():
@@ -220,15 +231,15 @@ class BatchRunner:
                 browser.deadline = deadline
                 tick = time.monotonic()
                 current = plan[index] if fastpath else None
+                step_info = {"index": index, "action": step["action"]}
                 if current is not None:
+                    step_info["step_id"] = current.step_id
                     try:
                         execute = gate(current, observed)
                     except PolicyError as exc:
                         results.append(
                             {
-                                "index": index,
-                                "action": step["action"],
-                                "step_id": current.step_id,
+                                **step_info,
                                 "ok": False,
                                 "error_type": type(exc).__name__,
                                 "error": "FastPath verification evidence unavailable",
@@ -244,9 +255,7 @@ class BatchRunner:
                         }
                         results.append(
                             {
-                                "index": index,
-                                "action": step["action"],
-                                "step_id": current.step_id,
+                                **step_info,
                                 "ok": True,
                                 "skipped": True,
                                 "reason": "condition_or_dependency_not_met",
@@ -257,7 +266,6 @@ class BatchRunner:
                         continue
                 try:
                     call_args = current.arguments if current is not None else step
-                    tab = args.get("tab_id", "")
                     if current is not None and current.click_postcondition is not None:
                         value, click_document = click_with_postcondition(
                             browser,
@@ -267,17 +275,18 @@ class BatchRunner:
                             click_document,
                         )
                     else:
-                        value = dispatch_browser(browser, dict(call_args, tab_id=tab))
-                    if (
-                        current is None
-                        and step["action"] == "click"
-                        and step.get("observe_after", "none") != "none"
-                    ):
-                        value = attach_post_observation(
-                            browser,
-                            dict(call_args, tab_id=args.get("tab_id", "")),
-                            value,
-                        )
+                        request = dict(call_args, tab_id=tab)
+                        value = dispatch_browser(browser, request)
+                        if (
+                            current is None
+                            and step["action"] == "click"
+                            and step.get("observe_after", "none") != "none"
+                        ):
+                            value = attach_post_observation(
+                                browser,
+                                request,
+                                value,
+                            )
                     uncertain = isinstance(value, dict) and any(
                         value.get(key) is True
                         for key in (
@@ -301,25 +310,21 @@ class BatchRunner:
                         current is None or current.click_postcondition is None or ok
                     )
                     if ok and current is not None and current.verify is not None:
-                        try:
-                            verified = matches(value, current.verify)
-                        except PolicyError:
-                            verified = False
+                        verified = verify_result(value, current.verify)
                         if not verified:
                             ok = False
                             # Input may have succeeded before verification
                             # failed: never claim the result is safe to retry.
                             uncertain = is_mutation(step["action"])
                     entry = {
-                        "index": index,
-                        "action": step["action"],
+                        **step_info,
                         "ok": ok,
                         "elapsed_ms": round((time.monotonic() - tick) * 1000, 2),
                     }
                     if current is None or current.return_result:
                         entry["result"] = value
                     if current is not None:
-                        entry.update(step_id=current.step_id, verified=verified)
+                        entry["verified"] = verified
                         observed[current.step_id] = {
                             "skipped": False,
                             "ok": ok,
@@ -335,13 +340,7 @@ class BatchRunner:
                 except Exception as exc:
                     results.append(
                         {
-                            "index": index,
-                            "action": step["action"],
-                            **(
-                                {"step_id": current.step_id}
-                                if current is not None
-                                else {}
-                            ),
+                            **step_info,
                             "ok": False,
                             "error_type": type(exc).__name__,
                             "error": "Browser step failed; inspect page before retrying a mutation",
@@ -354,9 +353,7 @@ class BatchRunner:
                     )
                     state, failed_index = "outcome_unknown", index
                     break
-                row["completed_steps"] = sum(
-                    1 for item in results if item["ok"] and not item.get("skipped")
-                )
+                row["completed_steps"] += 1
                 row["considered_steps"] = len(results)
                 atomic_json(path, row)
                 capture = getattr(service, "captures", None)
@@ -367,7 +364,7 @@ class BatchRunner:
             results.append(
                 {"index": failed_index, "ok": False, "error_type": type(exc).__name__}
             )
-        completed = sum(r["ok"] and not r.get("skipped") for r in results)
+        completed = row["completed_steps"]
         row.update(
             state=state,
             completed_steps=completed,
@@ -376,7 +373,7 @@ class BatchRunner:
             failed_index=failed_index,
         )
         atomic_json(path, row)
-        path.with_suffix(".cancel").unlink(missing_ok=True)
+        flag.unlink(missing_ok=True)
         result = {
             "request_id": rid,
             "state": state,

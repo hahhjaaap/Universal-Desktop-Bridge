@@ -247,3 +247,20 @@ def test_batch_sized_reply_uses_bounded_two_megabyte_reader(desktop, monkeypatch
 
     monkeypatch.setattr(vm.time, "sleep", reply)
     assert len(vm.command(agent, sid, "state")["state"]["text"]) == len(blob)
+
+
+@pytest.mark.parametrize("size", [11999, 12000, 12001])
+def test_guest_batch_size_includes_utf8_and_json_separators(size):
+    import json
+
+    steps = [{"action": "type", "text": "ắ" * 1300} for _ in range(3)]
+    steps.append({"action": "type", "text": ""})
+    steps[-1]["text"] = "x" * (
+        size - len(json.dumps(steps, ensure_ascii=False).encode())
+    )
+    assert len(json.dumps(steps, ensure_ascii=False).encode()) == size
+    if size > 12000:
+        with pytest.raises(ValueError, match="12000"):
+            guest.validate_steps(steps)
+    else:
+        assert guest.validate_steps(steps) == steps

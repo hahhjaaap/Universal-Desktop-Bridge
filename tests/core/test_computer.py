@@ -432,3 +432,39 @@ def test_desktop_refuses_covered_point_before_moving_cursor_or_injecting():
     d.u.GetAsyncKeyState = key_state
     with pytest.raises(PolicyError, match="covers this point"):
         d._dispatch("click", window_id="synthetic", x=50, y=50)
+
+
+def test_owner_desktop_scopes_observation_and_receipt_to_grant(fixture, monkeypatch):
+    from unittest.mock import Mock
+
+    from udb import computer_desktop, desktop_control, resources
+
+    agent, _, _ = fixture
+    grant = "a" * 32
+    monkeypatch.setattr(access, "require", lambda _: grant)
+    monkeypatch.setattr(resources, "require_desktop_capacity", lambda *_: None)
+    monkeypatch.setattr(desktop_control, "InputControl", Mock())
+    created = []
+
+    def create(**options):
+        engine = Mock(guard=options["guard"])
+        engine.dispatch.return_value = {"ok": True, "completed_steps": 1}
+        created.append(engine)
+        return engine
+
+    monkeypatch.setattr(computer_desktop, "Desktop", create)
+    computer = Computer(agent)
+    args = dict(
+        action="fastpath", request_id="only", steps=[{"action": "control_status"}]
+    )
+    try:
+        assert computer.dispatch("desktop", args, {})["state"] == "completed"
+        assert computer.dispatch("desktop", args, {})["cached_result"]
+        (first,) = created
+        first.dispatch.assert_called_once_with(action="fastpath", steps=args["steps"])
+        grant = "b" * 32
+        assert computer.dispatch("desktop", args, {})["state"] == "completed"
+        first.close.assert_called_once()
+        assert not first.guard() and created[1].guard()
+    finally:
+        computer.close()

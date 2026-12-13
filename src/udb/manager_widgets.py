@@ -13,6 +13,7 @@ from PySide6.QtCore import (
     QRunnable,
     QSize,
     Qt,
+    QThreadPool,
     Signal,
 )
 from PySide6.QtGui import (
@@ -31,7 +32,6 @@ from PySide6.QtWidgets import (
     QApplication,
     QBoxLayout,
     QFrame,
-    QHBoxLayout,
     QLabel,
     QPushButton,
     QScrollArea,
@@ -40,6 +40,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .bridge_style import line
+from .bridge_style import text as plain_text
 from .ui_identity import ICON_SVG
 from .ui_theme import DARK, current_theme, stylesheet
 
@@ -58,26 +60,14 @@ STYLE = stylesheet(DARK)
 
 
 def label(text="", name="", wrap=False):
-    w = QLabel(text)
-    w.setTextFormat(Qt.TextFormat.PlainText)
-    if name:
-        w.setObjectName(name)
-    w.setWordWrap(wrap)
+    w = plain_text(text, name, wrap)
     w.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
     w.setMinimumHeight(22)
     return w
 
 
 def row(*widgets):
-    layout = QHBoxLayout()
-    layout.setContentsMargins(0, 0, 0, 0)
-    layout.setSpacing(12)
-    for w in widgets:
-        if w is None:
-            layout.addStretch()
-        else:
-            layout.addWidget(w)
-    return layout
+    return line(*widgets, gap=12)
 
 
 def panel():
@@ -516,6 +506,11 @@ class Worker(QRunnable):
         super().__init__()
         self.fn = fn
         self.signals = WorkerSignals()
+
+    def start(self, done, failed):
+        self.signals.done.connect(done, Qt.ConnectionType.QueuedConnection)
+        self.signals.error.connect(failed, Qt.ConnectionType.QueuedConnection)
+        QThreadPool.globalInstance().start(self)
 
     def run(self):
         try:

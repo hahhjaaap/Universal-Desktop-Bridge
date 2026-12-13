@@ -206,19 +206,6 @@ class ManagerHostMixin:
         self.browser_remember.setChecked(remember_login(self.agent))
         self.browser_remember.blockSignals(False)
 
-    def browser_presentation_local(self, visible):
-        from .host_client import command
-
-        self.run_background(
-            lambda: command(self.agent, "browser_presentation", visible=visible)
-        )
-
-    def pause_desktop_local(self, value):
-        from .desktop_control import pause_local
-
-        self.guarded(lambda: pause_local(self.agent, value))
-        self.refresh()
-
     def set_host_enabled(self, value):
         from .host_client import atomic_json
 

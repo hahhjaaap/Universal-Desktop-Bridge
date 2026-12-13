@@ -252,6 +252,10 @@ def apply_theme(app, preference: object = "system") -> Theme:
         pass
     theme = pick_theme(preference, dark_system)
     app.setProperty("udb_theme_preference", normalize_preference(preference))
+    if app.property("udb_theme") == theme.name and app.styleSheet() == stylesheet(
+        theme
+    ):
+        return theme
     app.setProperty("udb_theme", theme.name)
     p = QPalette()
     for role, color in (

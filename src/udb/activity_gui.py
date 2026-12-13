@@ -172,7 +172,6 @@ class LiveWindow(QWidget):
         )
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.poll)
-        self.poll()
 
     def showEvent(self, event):
         super().showEvent(event)

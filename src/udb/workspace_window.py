@@ -5,13 +5,12 @@ from __future__ import annotations
 import platform
 import time
 
-from PySide6.QtCore import Qt, QThreadPool, QTimer
-from PySide6.QtGui import QIcon, QKeySequence, QShortcut
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QApplication,
     QBoxLayout,
     QFrame,
-    QMainWindow,
     QMessageBox,
     QScrollArea,
     QSizePolicy,
@@ -41,6 +40,8 @@ from .bridge_style import (
 from .bridge_style import strings as tr
 from .config import effective
 from .connection import cloud_mcp_url, connection_options, remember_route
+from .desktop import host_controls
+from .desktop_window import DesktopWindow
 from .manager_widgets import StatusPill, Worker
 from .onboarding import paired_cloud
 from .ui_theme import apply_theme, normalize_preference
@@ -76,19 +77,13 @@ def _section(layout, title, rows):
     layout.addWidget(group)
 
 
-class Workspace(QMainWindow):
+class Workspace(DesktopWindow):
     def __init__(self, controller):
-        super().__init__()
-        self.controller = controller
-        self.agent = controller.agent
+        super().__init__(controller)
         self.settings = effective(self.agent.home)
         self.setWindowTitle("UDB · Universal Desktop Bridge")
         self.setWindowIcon(QIcon(vector("brand", size=40)))
         self.feed = ActivityFeed(self.agent.home)
-        self.advanced = None
-        self.quick_controls = None
-        self.worker = None
-        self._closing = False
         self._browser_handed_off = False
         self.diagnostics = None
         self.probe = None
@@ -96,21 +91,9 @@ class Workspace(QMainWindow):
         self.setMinimumSize(710, 490)
         screen = self.screen().availableGeometry()
         self.resize(min(1170, screen.width() - 24), min(790, screen.height() - 56))
+        self._shown = False
         self.build()
-        for i in range(5):
-            QShortcut(
-                QKeySequence(f"Ctrl+{i + 1}"),
-                self,
-                activated=lambda index=i: self.navigate(index),
-            )
-        QShortcut(QKeySequence("Ctrl+Shift+L"), self, activated=self.open_live)
-        self.timer = QTimer(self)
-        self.timer.timeout.connect(self.refresh)
-        self.timer.start(1700)
-
-    @property
-    def busy(self):
-        return self.worker is not None
+        self.shortcuts()
 
     def build(self, index=0):
         self.navigation = [
@@ -670,15 +653,13 @@ class Workspace(QMainWindow):
         except Exception:
             grant = {}
         try:
-            count = len(self.agent.pending_local())
+            count = self.agent.pending_local(count_only=True)
         except Exception:
             count = None
-        active = self.controller.alive("cloud")
+        active, refused = self.controller.cloud_state()
         if getattr(self, "active", False) != active:
             self.diagnostics = None
         self.active = active
-        child = self.controller.children.get("cloud")
-        refused = child is not None and child.poll() == 2
         self._connection(invalid, refused)
         self._access(grant, count)
         if self.stack.currentIndex() == 0:
@@ -962,38 +943,20 @@ class Workspace(QMainWindow):
             self.refresh()
 
         self.probe = Worker(lambda: setup.inspect(self.settings))
-        self.probe.signals.done.connect(finish, Qt.ConnectionType.QueuedConnection)
-        self.probe.signals.error.connect(
-            lambda _: finish({}), Qt.ConnectionType.QueuedConnection
-        )
-        QThreadPool.globalInstance().start(self.probe)
+        self.probe.start(finish, lambda _: finish({}))
         self.refresh()
 
-    def run_background(self, job):
-        if self.busy:
-            return
+    def operation_started(self):
         self.notice.hide()
-        self.worker = Worker(job)
-
-        def finish(failed):
-            self.worker = None
-            if failed:
-                self.warn(
-                    tr(
-                        "Action failed. Check the device pairing and Windows permissions.",
-                        "Thao tác thất bại. Kiểm tra ghép nối và quyền Windows.",
-                    )
-                )
-            self.refresh()
-
-        self.worker.signals.done.connect(
-            lambda _: finish(False), Qt.ConnectionType.QueuedConnection
-        )
-        self.worker.signals.error.connect(
-            lambda _: finish(True), Qt.ConnectionType.QueuedConnection
-        )
-        QThreadPool.globalInstance().start(self.worker)
         self.refresh()
+
+    def operation_error(self, message):
+        self.warn(
+            tr(
+                "Action failed. Check the device pairing and Windows permissions.",
+                "Thao tác thất bại. Kiểm tra ghép nối và quyền Windows.",
+            )
+        )
 
     def toggle_connection(self):
         if self.busy:
@@ -1023,17 +986,13 @@ class Workspace(QMainWindow):
     def toggle_pause(self):
         self.pause_desktop_local(self.paused is not True)
 
-    def pause_desktop_local(self, value):
-        try:
-            desktop_control.pause_local(self.agent, value)
-        except Exception:
-            self.warn(
-                tr(
-                    "Could not change desktop pause. Disconnect the agent to stop remote requests.",
-                    "Không đổi được trạng thái tạm dừng. Ngắt Agent để dừng yêu cầu từ xa.",
-                )
+    def pause_error(self, exc):
+        self.warn(
+            tr(
+                "Could not change desktop pause. Disconnect the agent to stop remote requests.",
+                "Không đổi được trạng thái tạm dừng. Ngắt Agent để dừng yêu cầu từ xa.",
             )
-        self.refresh()
+        )
 
     def background_change(self):
         if self.host.get("enabled"):
@@ -1051,13 +1010,6 @@ class Workspace(QMainWindow):
                 self.run_background(lambda: host_client.command(self.agent, "stop_all"))
         except Exception:
             self.warn()
-
-    def browser_presentation_local(self, visible):
-        self.run_background(
-            lambda: host_client.command(
-                self.agent, "browser_presentation", visible=visible
-            )
-        )
 
     def copy_address(self):
         try:
@@ -1084,19 +1036,12 @@ class Workspace(QMainWindow):
                 tr("Check your default web browser.", "Kiểm tra trình duyệt mặc định.")
             )
 
-    def cloud_pair(self):
-        if self.busy:
-            return
+    def after_setup(self, locale):
         self.notice.hide()
-        dialog = setup_gui.SetupDialog(self.agent, self.controller, self)
-        dialog.exec()
-        locale = "vi" if dialog.language.currentIndex() else "en"
         if QApplication.instance().property("udb_language") != locale:
             self.preference("language", locale)
-        dialog.deleteLater()
         self.diagnostics = None
         self.startup_state()
-        self.refresh()
 
     def review_access(self):
         try:
@@ -1121,13 +1066,6 @@ class Workspace(QMainWindow):
         self.advanced.showNormal()
         self.advanced.raise_()
         self.advanced.activateWindow()
-
-    def show_quick(self):
-        from .manager_quick import QuickControls
-
-        if not self.quick_controls:
-            self.quick_controls = QuickControls(self)
-        self.quick_controls.show_panel()
 
     def show_manager(self, page=0):
         self.navigate(page)
@@ -1156,35 +1094,21 @@ class Workspace(QMainWindow):
         q.pause_button.setEnabled(self.paused is not True)
         q.resume_button.setEnabled(self.paused is True)
         sessions = self.host.get("sessions", [])
-        self._browser_handed_off = any(
-            s.get("presentation") == "visible" for s in sessions
-        )
+        ready, closing, self._browser_handed_off = host_controls(self.host, self.busy)
         q.handoff_button.setText(
             tr("Return to AI", "Trả về AI")
             if self._browser_handed_off
             else tr("Browser sign-in", "Đăng nhập")
         )
-        q.handoff_button.setEnabled(
-            bool(
-                not self.busy
-                and self.host.get("enabled")
-                and self.host.get("worker_ready")
-                and self.host.get("resources", {}).get("admission_ready")
-                and not any(s.get("closing") for s in sessions)
-            )
-        )
+        q.handoff_button.setEnabled(ready and not closing)
         q.stop_button.setEnabled(bool(self.host.get("enabled") or sessions))
-
-    def _update_window_chrome(self):
-        from .manager import MainWindow
-
-        MainWindow._update_window_chrome(self)
 
     def showEvent(self, event):
         super().showEvent(event)
-        self._update_window_chrome()
         self.timer.start(1700)
-        self.refresh()
+        if self._shown:
+            self.refresh()
+        self._shown = True
 
     def hideEvent(self, event):
         super().hideEvent(event)
@@ -1194,34 +1118,10 @@ class Workspace(QMainWindow):
             else:
                 self.timer.stop()
 
-    def closeEvent(self, event):
-        if getattr(self, "_keep_in_tray", False) and not getattr(
-            self, "_quit_requested", False
-        ):
-            self.hide()
-            event.ignore()
-            return
-        if self.busy or (self.advanced and self.advanced.busy):
-            event.ignore()
-            return
-        self._closing = True
-        self.timer.stop()
-        if self.advanced:
-            self.advanced.timer.stop()
-            self.advanced.hide()
-        try:
-            self.controller.close()
-        except Exception:
-            self._closing = False
-            self.timer.start(1700)
-            self.warn(
-                tr(
-                    "Close running sessions before quitting.",
-                    "Đóng phiên đang chạy trước khi thoát.",
-                )
+    def close_error(self, exc):
+        self.warn(
+            tr(
+                "Close running sessions before quitting.",
+                "Đóng phiên đang chạy trước khi thoát.",
             )
-            event.ignore()
-            return
-        if self.quick_controls:
-            self.quick_controls.hide()
-        event.accept()
+        )

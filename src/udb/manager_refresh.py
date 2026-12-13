@@ -9,6 +9,7 @@ from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtWidgets import QTreeWidgetItem
 
 from .activity_gui import READ_ERRORS, render_timeline
+from .desktop import host_controls
 from .manager_job_refresh import should_reload_job_details
 from .manager_widgets import icon
 from .sandbox_refresh_cache import SandboxRestartCache
@@ -26,6 +27,7 @@ class ManagerRefreshMixin:
     def refresh(self):
         if self._closing:
             return
+        self.configure_button.setEnabled(not self.busy)
         errors = []
         source_auto_projects = set()
         for name, refresh in (
@@ -181,9 +183,8 @@ class ManagerRefreshMixin:
         self.security_pause_status.set_status(pause_state.text, pause_state.tone)
         self.security_pause_status.setToolTip(pause_state.detail)
         sessions = hs.get("sessions", [])
-        handed_off = any(x.get("presentation") == "visible" for x in sessions)
+        can_start, closing, handed_off = host_controls(hs, self.busy)
         self._browser_handed_off = handed_off
-        closing = any(x.get("closing") for x in sessions)
         ready = hs.get("worker_ready") is True
         enabled = hs.get("enabled") is True
         if is_paused:
@@ -227,38 +228,16 @@ class ManagerRefreshMixin:
         self.host_enabled.blockSignals(True)
         self.host_enabled.setChecked(enabled)
         self.host_enabled.blockSignals(False)
-        capacity = rs.get("admission_ready") is True
-        self.browser_start_button.setEnabled(
-            not self.busy
-            and ready
-            and enabled
-            and capacity
-            and not any(x["kind"] == "browser" for x in sessions)
-        )
+        kinds = {session["kind"] for session in sessions}
+        browser_open = "browser" in kinds
+        self.browser_start_button.setEnabled(can_start and not browser_open)
+        self.workspace_start_button.setEnabled(can_start and "workspace" not in kinds)
         self.browser_login_button.setEnabled(
-            not self.busy
-            and ready
-            and enabled
-            and capacity
-            and not handed_off
-            and not closing
+            can_start and not closing and not handed_off
         )
         self.browser_background_button.setEnabled(
-            not self.busy
-            and ready
-            and enabled
-            and capacity
-            and handed_off
-            and not closing
+            can_start and not closing and handed_off
         )
-        self.workspace_start_button.setEnabled(
-            not self.busy
-            and ready
-            and enabled
-            and capacity
-            and not any(x["kind"] == "workspace" for x in sessions)
-        )
-        browser_open = any(x["kind"] == "browser" for x in sessions)
         self.browser_remember.setEnabled(ready and not browser_open)
         self.browser_remember.setToolTip(
             "Đóng browser trước khi đổi lựa chọn nhớ đăng nhập."

@@ -259,3 +259,20 @@ def test_handoff_enters_full_workspace_and_honors_saved_reconnect(
         "closed",
         "unlock",
     ]
+
+
+def test_real_qt_lease_resolves_only_current_owner(tmp_path):
+    import os
+
+    from PySide6.QtCore import QLockFile
+
+    path = str(tmp_path / "manager.lock")
+    owner = QLockFile(path)
+    contender = QLockFile(path)
+    assert owner.tryLock(0)
+    try:
+        assert not contender.tryLock(0)
+        assert manager._lock_owner(contender) == os.getpid()
+    finally:
+        owner.unlock()
+    assert manager._lock_owner(contender) is None

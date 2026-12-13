@@ -1,8 +1,9 @@
-"""Opt-in Multi-PC routing for UDB over an owner-managed Tailscale Serve URL.
+"""Legacy outbound Multi-PC routing for existing owner-managed Tailscale peers.
 
-Transport: verified HTTPS *.ts.net to a loopback-only local agent, with a
-separate high-entropy bearer token. No public listening socket or credential
-configuration is exposed as a ChatGPT tool. No failover to the wrong machine.
+New enrollment uses Cloudflare. This compatibility client can reach an older
+peer over verified HTTPS *.ts.net with its existing bearer token. It cannot
+start a legacy listener, configure credentials through MCP or fail over to
+another machine.
 """
 
 from __future__ import annotations
@@ -26,25 +27,6 @@ MAX_RESPONSE = 8 * 1024 * 1024
 # Fleet agents can wait up to 60 seconds for a backend reply. The hub must
 # allow more than that duration to avoid false timeouts during valid commands.
 REMOTE_TIMEOUT_SECONDS = 75
-READ_ONLY_TOOLS = frozenset(
-    {
-        "bridge_status",
-        "computer_status",
-        "host_status",
-        "list_projects",
-        "list_files",
-        "read_file",
-        "search_files",
-        "check_python_syntax",
-        "file_list",
-        "file_read",
-        "file_stat",
-        "file_search",
-        "file_read_lines",
-        "system_process_list",
-        "terminal_list",
-    }
-)
 
 
 def valid_device_id(value: Any) -> bool:

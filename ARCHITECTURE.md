@@ -60,6 +60,9 @@ the target machine after a failure.
 
 The public setup uses Cloudflare. PR #145 removed the Tunnel/public HTTP
 listener workflow. The former Tailscale and OpenAI Tunnel setups are historical.
+The unused Tailscale listener has been removed from the current source; the
+legacy outbound router remains for already-configured older peers. It does not
+provision new peers or replace Cloudflare Account Fleet.
 
 
 ## Core policy and approval queues

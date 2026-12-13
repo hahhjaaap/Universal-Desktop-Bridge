@@ -269,7 +269,9 @@ def ensure_agent(settings):
 def configure_autostart(settings, state, prompt=input):
     current = autostart.status(settings)
     if current.get("enabled"):
-        if current.get("matches_current") and current.get("cloud_agent_enabled"):
+        if current.get("matches_current") and (
+            current.get("cloud_agent_enabled") or current.get("gui_enabled")
+        ):
             return
         if not current.get("matches_current"):
             print("Existing custom startup settings preserved; owner review required.")
@@ -294,6 +296,199 @@ def configure_autostart(settings, state, prompt=input):
         raise SetupError(
             "Windows startup configuration failed; run udb setup to resume"
         )
+
+
+def _connect(
+    settings,
+    *,
+    opener,
+    browser,
+    prompt,
+    pause,
+    clock,
+    verification_wait,
+    progress,
+    start_agent,
+    notify,
+):
+    """Shared attended flow. Only the CLI and local Manager supply owner interaction."""
+    from .connection import connection_options, remember_route
+
+    with owner_command.launch_gate(settings.home / "setup", timeout=0):
+        installation_status()
+        state = read_journal(settings.home)
+        pairing = paired_cloud(settings.home)
+        if not pairing:
+            progress("owner_approval")
+            # Resolve one configured setup origin per approval preflight.
+            # Do not reread the environment after contacting that origin.
+            setup_origin = setup_relay()
+            _, caps = _request_json(opener, setup_origin + "/v1/setup")
+            if caps.get("protocol") != 2 or caps.get("browser_enrollment") is not True:
+                if caps.get("protocol") == 2 and setup_origin == FLEET_TEST_RELAY:
+                    # No public request is sent while enrollment is locked.
+                    # A non-secret ID lets the relay operator pin ONLY this
+                    # device before this same setup command is resumed.
+                    pending = prepare_pending(settings.home)
+                    notify("Fleet canary enrollment is locked.")
+                    notify("Pending device ID: " + pending["id"])
+                    notify(
+                        "Approve only this ID in the isolated Worker config, "
+                        "then rerun udb setup to resume. No device token was printed."
+                    )
+                    return 2
+                raise SetupError(
+                    "Relay owner must configure private browser enrollment first; no URL or admin key is needed on Windows"
+                )
+            state["phase"] = "owner_approval"
+            save_journal(settings.home, state)
+            enroll(
+                settings.home,
+                opener=opener,
+                browser=browser,
+                pause=pause,
+                clock=clock,
+                notify=notify,
+            )
+            pairing = paired_cloud(settings.home)
+        if pairing is None:
+            raise SetupError(
+                "Enrollment completed without pairing metadata; run udb setup to resume"
+            )
+        relay, device_id = pairing
+        progress("device")
+        token = cloud_secrets.load_device_token(settings.home, device_id)
+        # Invalid/revoked/missing credentials stop here. Never auto re-enroll.
+        remote = device_status(opener, relay, device_id, token)
+        fleet = remote.get("account_fleet") is True
+        if fleet:
+            progress("fleet_link")
+            linked = fleet_link_status(opener, relay, device_id, token)
+            if not linked:
+                state["phase"] = "fleet_link"
+                save_journal(settings.home, state)
+                link_existing(
+                    settings.home,
+                    relay,
+                    device_id,
+                    token,
+                    opener=opener,
+                    browser=browser,
+                    pause=pause,
+                    clock=clock,
+                    notify=notify,
+                )
+                if not fleet_link_status(opener, relay, device_id, token):
+                    raise SetupError(
+                        "Fleet owner approval completed, but the account registry link is not verified yet; run udb setup to resume"
+                    )
+        # A closed final page can be reopened without challenging the user
+        # again. Revalidate the token, Fleet membership and transport first.
+        resume_options = (
+            prompt is None
+            and state["phase"] == "permissions"
+            and connection_options(settings.home, pairing).get("fleet") is fleet
+        )
+        safe = replace(settings, enable_terminal=False)
+        progress("cloud_agent")
+        remember_route(settings.home, pairing, fleet)
+        state["phase"] = "permissions" if resume_options else "cloud_agent"
+        save_journal(settings.home, state)
+        if remote.get("cloud_agent_online") is not True:
+            start_agent(safe)
+            until = clock() + 30
+            while clock() < until:
+                remote = device_status(opener, relay, device_id, token)
+                if remote.get("cloud_agent_online") is True:
+                    break
+                pause(1)
+            else:
+                raise TimeoutError(
+                    "Cloud Agent is not online yet; run udb setup to resume"
+                )
+        if prompt is not None:
+            progress("autostart")
+            configure_autostart(safe, state, prompt)
+        state["phase"] = "chatgpt_authorization"
+        endpoint = relay + (
+            "/v1/account/mcp" if fleet else "/v1/devices/" + device_id + "/mcp"
+        )
+        if resume_options and remote.get("authenticated_mcp_verified") is not True:
+            progress("permissions", endpoint=endpoint, fleet=fleet, device=device_id)
+            return 0
+        if remote.get("authenticated_mcp_verified") is not True:
+            progress(
+                "chatgpt_authorization",
+                endpoint=endpoint,
+                fleet=fleet,
+                device=device_id,
+            )
+            state.setdefault("challenge", secrets.token_hex(32))
+            save_journal(settings.home, state)
+            _request_json(
+                opener,
+                relay + "/v1/devices/" + device_id + "/setup/challenge",
+                method="POST",
+                proof=token,
+                data={"challenge_sha256": state["challenge"]},
+            )
+            notify("Cloud Agent online. Complete ChatGPT approval in your browser.")
+            notify(
+                "After OAuth, "
+                + (
+                    "call list_devices, then bridge_status with the chosen device_id; "
+                    if fleet
+                    else "invoke bridge_status once; "
+                )
+                + "tool discovery alone does not complete setup."
+            )
+            notify("If this server is already added, use it; do not add a duplicate.")
+            notify(
+                "In "
+                + CHATGPT_URL
+                + ", choose Add custom MCP server once, paste the MCP URL and approve OAuth."
+            )
+            notify("Cloudflare MCP: " + endpoint)
+            browser(relay + "/v1/devices/" + device_id + "/connect-chatgpt")
+            until = clock() + verification_wait
+            while clock() < until:
+                remote = device_status(opener, relay, device_id, token)
+                if remote.get("authenticated_mcp_verified") is True:
+                    break
+                pause(min(3, max(0, until - clock())))
+        verified = remote.get("authenticated_mcp_verified") is True
+        online = remote.get("cloud_agent_online") is True
+        state["phase"] = (
+            "authenticated_mcp_verified"
+            if verified and online
+            else "cloud_agent"
+            if not online
+            else "chatgpt_authorization"
+        )
+        page = state["phase"]
+        if prompt is None and online and verified:
+            state["phase"] = "permissions"
+        save_journal(settings.home, state)
+        progress(page, endpoint=endpoint, fleet=fleet, device=device_id)
+        notify(
+            render(
+                {
+                    "paired": True,
+                    "cloud_agent_online": online,
+                    "authenticated_mcp_verified": verified,
+                    "chatgpt_connected": False,
+                    "account_fleet": fleet,
+                    "fleet_linked": fleet,
+                    "mcp_url": endpoint,
+                }
+            )
+        )
+        if fleet:
+            notify(
+                "Fleet: call list_devices, then bridge_status with the chosen device_id; "
+                "pass that device_id on every Windows tool call."
+            )
+        return 0 if verified and online else 2
 
 
 def run(
@@ -334,160 +529,23 @@ def run(
             raise SetupError(
                 "Setup requires an attended Windows console; use udb setup --status for diagnostics"
             )
-        with owner_command.launch_gate(settings.home / "setup", timeout=0):
-            installation_status()
-            state = read_journal(settings.home)
-            pairing = paired_cloud(settings.home)
-            if not pairing:
-                phase = "owner_approval"
-                # Resolve one configured setup origin per approval preflight.
-                # Do not reread the environment after contacting that origin.
-                setup_origin = setup_relay()
-                _, caps = _request_json(opener, setup_origin + "/v1/setup")
-                if (
-                    caps.get("protocol") != 2
-                    or caps.get("browser_enrollment") is not True
-                ):
-                    if caps.get("protocol") == 2 and setup_origin == FLEET_TEST_RELAY:
-                        # No public request is sent while enrollment is locked.
-                        # A non-secret ID lets the relay operator pin ONLY this
-                        # device before this same setup command is resumed.
-                        pending = prepare_pending(settings.home)
-                        print("Fleet canary enrollment is locked.")
-                        print("Pending device ID: " + pending["id"])
-                        print(
-                            "Approve only this ID in the isolated Worker config, "
-                            "then rerun udb setup to resume. No device token was printed."
-                        )
-                        return 2
-                    raise SetupError(
-                        "Relay owner must configure private browser enrollment first; no URL or admin key is needed on Windows"
-                    )
-                state["phase"] = phase
-                save_journal(settings.home, state)
-                enroll(
-                    settings.home,
-                    opener=opener,
-                    browser=browser,
-                    pause=pause,
-                    clock=clock,
-                )
-                pairing = paired_cloud(settings.home)
-            if pairing is None:
-                raise SetupError(
-                    "Enrollment completed without pairing metadata; run udb setup to resume"
-                )
-            relay, device_id = pairing
-            token = cloud_secrets.load_device_token(settings.home, device_id)
-            # Invalid/revoked/missing credentials stop here. Never auto re-enroll.
-            remote = device_status(opener, relay, device_id, token)
-            fleet = remote.get("account_fleet") is True
-            if fleet:
-                phase = "fleet_link"
-                linked = fleet_link_status(opener, relay, device_id, token)
-                if not linked:
-                    link_existing(
-                        settings.home,
-                        relay,
-                        device_id,
-                        token,
-                        opener=opener,
-                        browser=browser,
-                        pause=pause,
-                        clock=clock,
-                    )
-                    if not fleet_link_status(opener, relay, device_id, token):
-                        raise SetupError(
-                            "Fleet owner approval completed, but the account registry link is not verified yet; run udb setup to resume"
-                        )
-            safe = replace(settings, enable_terminal=False)
-            phase = "cloud_agent"
-            state["phase"] = phase
-            save_journal(settings.home, state)
-            if remote.get("cloud_agent_online") is not True:
-                ensure_agent(safe)
-                until = clock() + 30
-                while clock() < until:
-                    remote = device_status(opener, relay, device_id, token)
-                    if remote.get("cloud_agent_online") is True:
-                        break
-                    pause(1)
-                else:
-                    raise TimeoutError(
-                        "Cloud Agent is not online yet; run udb setup to resume"
-                    )
-            phase = "autostart"
-            configure_autostart(safe, state, prompt)
-            phase = "chatgpt_authorization"
-            state["phase"] = phase
-            endpoint = relay + (
-                "/v1/account/mcp" if fleet else "/v1/devices/" + device_id + "/mcp"
-            )
-            if remote.get("authenticated_mcp_verified") is not True:
-                state.setdefault("challenge", secrets.token_hex(32))
-                save_journal(settings.home, state)
-                _request_json(
-                    opener,
-                    relay + "/v1/devices/" + device_id + "/setup/challenge",
-                    method="POST",
-                    proof=token,
-                    data={"challenge_sha256": state["challenge"]},
-                )
-                print("Cloud Agent online. Complete ChatGPT approval in your browser.")
-                print(
-                    "After OAuth, "
-                    + (
-                        "call list_devices, then bridge_status with the chosen device_id; "
-                        if fleet
-                        else "invoke bridge_status once; "
-                    )
-                    + "tool discovery alone does not complete setup."
-                )
-                print(
-                    "If this server is already added, use it; do not add a duplicate."
-                )
-                print(
-                    "In "
-                    + CHATGPT_URL
-                    + ", choose Add custom MCP server once, paste the MCP URL and approve OAuth."
-                )
-                print("Cloudflare MCP: " + endpoint)
-                browser(relay + "/v1/devices/" + device_id + "/connect-chatgpt")
-                until = clock() + verification_wait
-                while clock() < until:
-                    remote = device_status(opener, relay, device_id, token)
-                    if remote.get("authenticated_mcp_verified") is True:
-                        break
-                    pause(min(3, max(0, until - clock())))
-            verified = remote.get("authenticated_mcp_verified") is True
-            online = remote.get("cloud_agent_online") is True
-            state["phase"] = (
-                "authenticated_mcp_verified"
-                if verified and online
-                else "cloud_agent"
-                if not online
-                else phase
-            )
-            save_journal(settings.home, state)
-            print(
-                render(
-                    {
-                        "paired": True,
-                        "cloud_agent_online": online,
-                        "authenticated_mcp_verified": verified,
-                        "chatgpt_connected": False,
-                        "account_fleet": fleet,
-                        "fleet_linked": fleet,
-                        "mcp_url": endpoint,
-                    }
-                )
-            )
-            if fleet:
-                print(
-                    "Fleet: call list_devices, then bridge_status with the chosen device_id; "
-                    "pass that device_id on every Windows tool call."
-                )
-            return 0 if verified and online else 2
+
+        def track(name, **_details):
+            nonlocal phase
+            phase = name
+
+        return _connect(
+            settings,
+            opener=opener,
+            browser=browser,
+            prompt=prompt,
+            pause=pause,
+            clock=clock,
+            verification_wait=verification_wait,
+            progress=track,
+            start_agent=ensure_agent,
+            notify=print,
+        )
     except KeyboardInterrupt:
         print("Setup paused. Run udb setup to resume the saved request.")
         return 130

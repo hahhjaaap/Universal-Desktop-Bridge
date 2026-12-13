@@ -207,7 +207,9 @@ def standalone_package(base, destination, asset_root, components, *, layout="one
             if layout == "onedir"
             else ""
         )
-        + "Commands (PowerShell, from this folder):\n\n"
+        + "Double-click udb.exe and choose Connect. Approve this PC in your browser, then follow the ChatGPT steps. "
+        "Reopen ChatGPT setup in UDB to resume. Windows access is optional and expires separately.\n\n"
+        "Optional commands (PowerShell, from this folder):\n\n"
         "~~~powershell\n"
         ".\\udb.exe runtime --probe\n"
         ".\\udb.exe init\n"

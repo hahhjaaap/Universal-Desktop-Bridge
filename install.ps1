@@ -422,13 +422,10 @@ try {
     }
     Write-Host ('UDB ' + $version + ' installed. Command: udb') -ForegroundColor Green
     Write-Host ('Local MCP configuration: ' + (Join-Path $InstallRoot 'mcp.json'))
-    Write-Host 'Next: udb start | Diagnostics: udb doctor | Optional logon startup: udb autostart enable'
+    Write-Host 'Open UDB from the Start menu to connect to ChatGPT.'
     if (!$NoStart -and !$previous) {
-        $env:PYTHONIOENCODING = 'utf-8'
-        [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
-        $OutputEncoding = [Console]::OutputEncoding
-        & $exe --home $DataHome setup
-        if ($LASTEXITCODE -ne 0) { throw 'Installation succeeded; first-run setup is incomplete. Run udb setup locally.' }
+        # Only a fresh interactive install opens setup. No enrollment until Connect.
+        Start-Process -FilePath $exe -ArgumentList ('--home "' + $DataHome + '" gui') -WindowStyle Hidden -ErrorAction Stop
     }
 } finally {
     if ($stage -and (Test-Path -LiteralPath $stage)) { Remove-Item -LiteralPath $stage -Recurse -Force }

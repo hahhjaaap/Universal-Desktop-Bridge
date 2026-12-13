@@ -62,6 +62,10 @@ class QuickControls(QDialog):
         live.clicked.connect(owner.open_live)
         lay.addLayout(row(self.connect_button, self.settings_button, live))
 
+        setup = MotionButton("ChatGPT setup · Thiết lập kết nối", "settings")
+        setup.clicked.connect(owner.cloud_pair)
+        lay.addWidget(setup)
+
         card = panel()
         box = QVBoxLayout(card)
         box.setContentsMargins(16, 14, 16, 14)

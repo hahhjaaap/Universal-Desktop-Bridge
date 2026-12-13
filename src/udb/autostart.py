@@ -30,7 +30,7 @@ def script_path(settings):
     )
 
 
-def script_text(settings, *, cloud_agent=False):
+def script_text(settings, *, cloud_agent=False, gui=False):
     found = installation()
     if found:
         root, record = found
@@ -58,12 +58,19 @@ def script_text(settings, *, cloud_agent=False):
         argv = command(["--home", str(settings.home), "start", "--detach"])
     # Logon starts the local support process. Only the explicit Cloud Agent
     # opt-in below adds a remote connection.
-    argv.append("--offline")
+    if gui:
+        argv = (
+            [*launcher, "gui"]
+            if launcher
+            else command(["--home", str(settings.home), "gui"])
+        )
+    else:
+        argv.append("--offline")
     argv += [
         "--root",
         str(settings.project_root),
         "--disable-terminal"
-        if cloud_agent
+        if cloud_agent or gui
         else (
             "--enable-terminal" if settings.enable_terminal else "--disable-terminal"
         ),
@@ -122,13 +129,13 @@ def startup_command(settings):
     return value
 
 
-def write_script(settings, *, cloud_agent=False):
+def write_script(settings, *, cloud_agent=False, gui=False):
     path = script_path(settings)
     if path.exists() and not read_text(path, 65536).startswith(SCRIPT_HEADER):
         raise CommandError(
             "The startup helper contains unrelated content; preserved it."
         )
-    text = script_text(settings, cloud_agent=cloud_agent)
+    text = script_text(settings, cloud_agent=cloud_agent, gui=gui)
     path.parent.mkdir(parents=True, exist_ok=True)
     checked(path)
     temporary = path.with_name(".startup-" + uuid.uuid4().hex + ".tmp")
@@ -153,6 +160,7 @@ def status(settings, backend=None):
         content = read_text(path, 65536) if path.is_file() else ""
         local_match = content == script_text(settings)
         cloud_match = content == script_text(settings, cloud_agent=True)
+        gui_match = content == script_text(settings, gui=True)
         if cloud_match:
             from .onboarding import paired_cloud
 
@@ -165,7 +173,8 @@ def status(settings, backend=None):
             "enabled": True,
             "matches_current": kind == backend.REG_SZ
             and value == startup_command(settings)
-            and (local_match or cloud_match),
+            and (local_match or cloud_match or gui_match),
+            "gui_enabled": gui_match,
             "cloud_agent_enabled": cloud_match,
         }
     except FileNotFoundError:
@@ -175,6 +184,30 @@ def status(settings, backend=None):
             "matches_current": False,
             "cloud_agent_enabled": False,
         }
+
+
+def set_gui_startup(settings, enabled, backend=None):
+    """Manage only the exact GUI entry this wizard owns. No credentials in HKCU."""
+    if backend is None:
+        import winreg as backend
+
+    current = status(settings, backend)
+    if current["enabled"]:
+        if not current["matches_current"] or not current.get("gui_enabled"):
+            raise CommandError("Existing Windows startup entry preserved.")
+        if not enabled:
+            run(settings, "disable", backend=backend)
+    elif enabled:
+        if script_path(settings).exists() and read_text(
+            script_path(settings), 65536
+        ) != script_text(settings, gui=True):
+            raise CommandError("Existing Windows startup helper preserved.")
+        value = startup_command(settings)
+        write_script(settings, gui=True)
+        with backend.CreateKeyEx(
+            backend.HKEY_CURRENT_USER, RUN_KEY, 0, backend.KEY_SET_VALUE
+        ) as key:
+            backend.SetValueEx(key, identity(settings.home), 0, backend.REG_SZ, value)
 
 
 def run(settings, action, *, as_json=False, backend=None, cloud_agent=False):

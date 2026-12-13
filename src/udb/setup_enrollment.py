@@ -156,6 +156,7 @@ def enroll(
     pause=time.sleep,
     clock=time.monotonic,
     wait=600,
+    notify=print,
 ):
     pending = prepare_pending(home, store=store)
     opener = opener or build_opener(NoRedirect())
@@ -164,7 +165,7 @@ def enroll(
     # Expose only a non-secret request ID, even when relay enrollment is off.
     # This allows a staging operator to pin this exact machine before opening
     # the one-owner approval flow; never print proof or device token.
-    print("Enrollment device ID: " + device_id)
+    notify("Enrollment device ID: " + device_id)
     status, result = _request_json(
         opener,
         relay + "/v1/setup/enrollments",
@@ -185,8 +186,8 @@ def enroll(
     ):
         raise EnrollmentError("Enrollment response did not match the saved request")
     if result.get("state") == "pending":
-        print("Approve this Windows device in your browser.")
-    print("Device: " + device_id + "  Fingerprint: " + fingerprint[:10].upper())
+        notify("Approve this Windows device in your browser.")
+    notify("Device: " + device_id + "  Fingerprint: " + fingerprint[:10].upper())
     approval_url = (
         relay
         + "/v1/setup/enrollments/"
@@ -195,7 +196,7 @@ def enroll(
         + fingerprint[:10].upper()
     )
     if result.get("state") == "pending" and browser and not browser(approval_url):
-        print("Open the owner approval page: " + approval_url)
+        notify("Open the owner approval page: " + approval_url)
     deadline = clock() + wait
     while clock() < deadline:
         _, state = _request_json(
@@ -276,6 +277,7 @@ def link_existing(
     pause=time.sleep,
     clock=time.monotonic,
     wait=600,
+    notify=print,
 ):
     """Link an existing token after attended Access approval; no re-pairing."""
 
@@ -328,10 +330,10 @@ def link_existing(
         + fingerprint[:10].upper()
     )
     if result["state"] == "pending":
-        print("Approve linking this existing Windows pairing to your fleet.")
-        print("Device: " + device_id + "  Fingerprint: " + fingerprint[:10].upper())
+        notify("Approve linking this existing Windows pairing to your fleet.")
+        notify("Device: " + device_id + "  Fingerprint: " + fingerprint[:10].upper())
         if browser and not browser(approval_url):
-            print("Open the owner approval page: " + approval_url)
+            notify("Open the owner approval page: " + approval_url)
     deadline = clock() + wait
     while clock() < deadline:
         _, state = _request_json(

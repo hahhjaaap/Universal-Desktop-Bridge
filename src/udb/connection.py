@@ -2,8 +2,53 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 from urllib.parse import urlsplit
+
+
+def _binding(pairing):
+    relay, device_id = pairing
+    return hashlib.sha256(f"{relay}\n{device_id}".encode()).hexdigest()
+
+
+def connection_options(home, pairing):
+    """Non-secret preferences tied to one pairing. Never evidence of authorization."""
+    from .owner_command import CommandError, read_object
+
+    if pairing:
+        try:
+            value = read_object(home / "state/setup-connection.json", 512)
+            if (
+                value.get("schema") == 1
+                and value.get("binding") == _binding(pairing)
+                and set(value) == {"schema", "binding", "fleet", "reconnect"}
+                and type(value["fleet"]) is bool
+                and (value["reconnect"] is None or type(value["reconnect"]) is bool)
+            ):
+                return value
+        except (OSError, ValueError, CommandError):
+            pass
+    return {}
+
+
+def remember_route(home, pairing, fleet, *, reconnect=None):
+    from .host_client import atomic_json
+    from .onboarding import paired_cloud
+
+    if paired_cloud(home) != pairing:
+        raise ValueError("Device pairing changed during setup")
+    current = connection_options(home, pairing)
+    value = {
+        "schema": 1,
+        "binding": _binding(pairing),
+        "fleet": fleet,
+        "reconnect": current.get("reconnect") if reconnect is None else reconnect,
+    }
+    if current != value:
+        path = home / "state/setup-connection.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        atomic_json(path, value)
 
 
 def cloud_mcp_url(home):
@@ -11,6 +56,8 @@ def cloud_mcp_url(home):
     from .cloud_agent import load_pairing
 
     relay, device_id, _ = load_pairing(home)
+    if connection_options(home, (relay, device_id)).get("fleet"):
+        return f"{relay.rstrip('/')}/v1/account/mcp"
     return f"{relay.rstrip('/')}/v1/devices/{device_id}/mcp"
 
 

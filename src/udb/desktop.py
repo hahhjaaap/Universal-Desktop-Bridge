@@ -306,18 +306,27 @@ class DesktopController:
     def start_local(self):
         self.start_process("mcp", command(self.home, "--serve"))
 
-    def start_cloud(self):
-        """Owner-initiated remote session. Never auto-start or create grants."""
+    def start_cloud(self, *, safe_settings=None, reconnect=False):
+        """Use the existing credential. Never create grants or re-pair."""
         from .cloud_agent import load_pairing
         from .cloud_secrets import load_device_token
         from .launcher import command as cli_command
 
-        _relay, device_id, _token_file = load_pairing(self.agent.home)
+        relay, device_id, _token_file = load_pairing(self.agent.home)
+        if reconnect:
+            from .connection import connection_options
+
+            if not safe_settings or not connection_options(
+                self.agent.home, (relay, device_id)
+            ).get("reconnect"):
+                return
         load_device_token(self.agent.home, device_id)
-        self.start_process(
-            "cloud",
-            cli_command(["cloud-agent", "--home", str(self.agent.home)]),
-        )
+        argv = ["cloud-agent", "--home", str(self.agent.home)]
+        if safe_settings is not None:
+            argv.extend(
+                ["--root", str(safe_settings.project_root), "--disable-terminal"]
+            )
+        self.start_process("cloud", cli_command(argv))
 
     def stop_process(self, name):
         with self.lock:

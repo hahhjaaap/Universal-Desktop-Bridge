@@ -12,6 +12,6 @@ def pytest_sessionfinish(session, exitstatus):
     Running cleanup inside pytest makes raw and managed Windows test paths
     obey the same native lifetime contract without hiding an abort.
     """
-    from udb.qt_test_shutdown import release_qt_test_resources
+    from tools.run_windows_pytest import release_qt_test_resources
 
     release_qt_test_resources()

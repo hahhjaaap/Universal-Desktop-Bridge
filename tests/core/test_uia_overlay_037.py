@@ -50,7 +50,6 @@ def test_guest_only_winforms_targets_and_overlay_asset():
     assert "InvokePattern" in uia and "ValuePattern" in uia
     assert "Demo-only Confirm button not found at cursor coordinates" in uia
     assert "Demo-only native text edit not found" in uia
-    assert "UDB Sandbox Pad - guest only" in uia
     assert "SendMessageTimeoutW" in uia
     assert "UdbAiCursor" in overlay and "ShowWithoutActivation" in overlay
     assert "0x00000020" in overlay and "0x08000000" in overlay

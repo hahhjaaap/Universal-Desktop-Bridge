@@ -646,6 +646,12 @@ class Desktop:
             )
 
     def send(self, hwnd, events):
+        self._send_checked(hwnd, events)
+        control = getattr(self, "control", None)
+        if control:
+            control.note_injected()
+
+    def _send_checked(self, hwnd, events):
         self._check_physical_target(hwnd)
         array = InputEvent * len(events)
         values = events if isinstance(events, array) else array(*events)
@@ -658,9 +664,6 @@ class Desktop:
             if type(inserted) is int and 0 < inserted < len(events):
                 raise PartialInputAccepted(message, inserted)
             raise PolicyError(message)
-        control = getattr(self, "control", None)
-        if control:
-            control.note_injected()
 
     def key(self, vk=0, scan=0, flags=0):
         event = InputEvent()
@@ -1113,6 +1116,8 @@ class Desktop:
             events = self._mouse_events(flags)
             try:
                 check_point()
+                if win32api.GetCursorPos() != (x, y):
+                    raise PolicyError("Cursor did not reach the requested point")
                 self.send(hwnd, events)
             except PartialInputAccepted as exc:
                 # Only release a button whose down event was actually accepted.
@@ -1617,20 +1622,25 @@ class Desktop:
             event = InputEvent()
             event.type = 0
             event.data.mi = MouseInput(0, 0, 0, down, 0, 0)
-            self.send(hwnd, [event])
+            if win32api.GetCursorPos() != (from_x, from_y):
+                raise PolicyError("Cursor did not reach drag source")
+            self.checked_point(hwnd, from_x, from_y)
+            self._send_checked(hwnd, [event])
             pressed = True
             start = (from_x, from_y)
         else:
             start = win32api.GetCursorPos()
         last = start
         try:
+            if pressed and getattr(self, "control", None):
+                self.control.note_injected()
             count = max(1, duration_ms // 25)
             for i in range(1, count + 1):
                 self.interactive()
                 if self.gui.GetForegroundWindow() != hwnd:
                     raise PolicyError("Foreground changed; pointer action stopped")
                 actual = win32api.GetCursorPos()
-                if i > 1 and (
+                if (i > 1 or pressed) and (
                     abs(actual[0] - last[0]) > 3 or abs(actual[1] - last[1]) > 3
                 ):
                     raise PolicyError("User moved pointer; action stopped")
@@ -1647,6 +1657,11 @@ class Desktop:
                 last = point
                 if duration_ms:
                     time.sleep(duration_ms / count / 1000)
+            if pressed:
+                self._check_physical_target(hwnd)
+                self.checked_point(hwnd, x, y)
+                if win32api.GetCursorPos() != (x, y):
+                    raise PolicyError("Cursor did not reach drop point")
         finally:
             if pressed:
                 event = InputEvent()
@@ -1716,7 +1731,16 @@ class Desktop:
             raise PolicyError("Unknown display index; call displays first")
         return self.capture(displays[index]["bounds"])
 
-    def screenshot(self, hwnd, window_id="", *, max_width=1920):
+    @staticmethod
+    def check_region(box, region):
+        left, top, right, bottom = box
+        if not (
+            left <= region[0] < region[2] <= right
+            and top <= region[1] < region[3] <= bottom
+        ):
+            raise PolicyError("Region outside observed foreground window")
+
+    def screenshot(self, hwnd, window_id="", *, max_width=1920, region=None):
         # Capture only visible pixels and bind them to this observed window.
         def identity():
             return (
@@ -1727,12 +1751,18 @@ class Desktop:
 
         before = identity()
         box = self.visible_window_box(hwnd)
-        args = (box,) if max_width == 1920 else (box, max_width)
+        if region is not None:
+            self.check_region(box, region)
+        target = box if region is None else region
+        args = (target,) if max_width == 1920 else (target, max_width)
         result = perf.timed_call("desktop.capture", "observation", self.capture, *args)
         if self.visible_window_box(hwnd) != box or before != identity():
             raise PolicyError("Window changed during capture; screenshot discarded")
         if window_id and max_width == 1920:
-            prefix = json.dumps([box, before], ensure_ascii=True).encode("ascii")
+            binding = [box, before]
+            if region is not None:
+                binding.append(region)
+            prefix = json.dumps(binding, ensure_ascii=True).encode("ascii")
             digest = _accelerate.frame_digest(prefix, result["png_base64"])
             result["frame_id"] = f"{window_id}.{digest}"
         return dict(
@@ -1742,18 +1772,22 @@ class Desktop:
             occlusion_checked=True,
         )
 
-    def frame_state(self, hwnd, window_id, expected_frame):
+    def frame_state(self, hwnd, window_id, expected_frame, *, region=None):
         if expected_frame and not expected_frame.startswith(f"{window_id}."):
             raise DesktopFrameRejected("Observe this window with screenshot first")
-        frame = self.screenshot(hwnd, window_id)
+        frame = (
+            self.screenshot(hwnd, window_id, region=region)
+            if region is not None
+            else self.screenshot(hwnd, window_id)
+        )
         del frame["png_base64"]
         if expected_frame:
             frame["changed"] = frame["frame_id"] != expected_frame
         return frame
 
-    def verify_frame(self, hwnd, window_id, expected_frame, points):
+    def verify_frame(self, hwnd, window_id, expected_frame, points, *, region=None):
         try:
-            frame = self.frame_state(hwnd, window_id, expected_frame)
+            frame = self.frame_state(hwnd, window_id, expected_frame, region=region)
         except PolicyError as exc:
             raise DesktopFrameRejected(str(exc)) from exc
         if frame["changed"]:
@@ -1855,16 +1889,43 @@ class Desktop:
         height = max(1, round(capture_height * scale))
         if not hasattr(self, "_surfaces"):
             self._surfaces = {}
-        # Retain at most one primary surface and one relay-size fallback.
-        slot = max_width == 512
-        source = win32gui.GetDC(None)
-        try:
+
+        def surface_for(source, slot, size):
             surface = self._surfaces.get(slot)
-            if surface is None or surface.size != (width, height):
+            if surface is None or surface.size != size:
                 if surface:
                     self._surfaces.pop(slot).close()
-                surface = CaptureSurface(source, width, height)
+                surface = CaptureSurface(source, *size)
                 self._surfaces[slot] = surface
-            return surface.read(source, box, _MAX_SCREENSHOT_PNG), width, height
+            return surface
+
+        source = win32gui.GetDC(None)
+        try:
+            size = (width, height)
+            if (
+                (capture_width, capture_height) == (width * 2, height * 2)
+                and width <= 960
+                and height <= 720
+                and hasattr(getattr(_accelerate.native, "FrameEncoder", None), "latest")
+            ):
+                size = (capture_width, capture_height)
+            surface = surface_for(source, False, size)
+            png = surface.read(
+                source, box, _MAX_SCREENSHOT_PNG, half=size != (width, height)
+            )
         finally:
             win32gui.ReleaseDC(None, source)
+        if png is not None:
+            return png, width, height
+        # Resize the same authorized frame. A second screen acquisition could
+        # observe a later game state, or a different foreground window.
+        factor = min(512 / capture_width, 384 / capture_height)
+        size = (
+            max(1, round(capture_width * factor)),
+            max(1, round(capture_height * factor)),
+        )
+        small = surface_for(surface.dc, True, size)
+        png = small.read(surface.dc, (0, 0, *surface.size), _MAX_SCREENSHOT_PNG)
+        if png is None:
+            raise PolicyError("Capture exceeds relay budget")
+        return png, *size

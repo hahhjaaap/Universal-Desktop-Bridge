@@ -240,3 +240,25 @@ def test_source_matching_preserves_casefold_splitlines_and_limits(
     assert _source_hits(data, needle) == expected
     with pytest.raises(UnicodeDecodeError):
         _source_hits(data + b"\xff", needle)
+
+
+def test_cached_frame_rechecks_all_pixels_and_budget():
+    encoder = native.FrameEncoder()
+    w, h = 512, 384
+    raw = memoryview(bytearray(random.Random(57).randbytes(4 * w * h)))
+    limit = 640 * 1024
+    first = encoder.latest(raw, w, h, limit)
+    assert first and len(first) <= limit
+    raw[3] ^= 255
+    assert encoder.latest(raw, w, h, limit) is first
+    for offset in (0, 4 * w * 256 + 1, len(raw) - 2):
+        raw[offset] ^= 1
+        assert encoder.latest(raw, w, h, limit) != first
+        raw[offset] ^= 1
+        assert encoder.latest(raw, w, h, limit) == first
+    assert encoder.latest(raw, w, h, 100) is None
+    assert encoder.latest(raw, w, h, limit) == first
+    assert encoder.latest(raw, h, w, limit) != first
+    with pytest.raises(ValueError):
+        encoder.latest(raw[:-1], w, h, limit)
+    assert encoder.latest(raw, w, h, limit) == first

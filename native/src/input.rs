@@ -50,8 +50,9 @@ pub fn mouse_events(py: Python<'_>, flags: Vec<(u32, u32)>) -> PyResult<Bound<'_
 // VK_RBUTTON and VK_MBUTTON are encoded as mouse records, never as keys.
 fn packet<'py>(py: Python<'py>, codes: &[i16], dx: i32, dy: i32) -> PyResult<Bound<'py, PyBytes>> {
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-        KEYEVENTF_EXTENDEDKEY, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN,
-        MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP,
+        KEYEVENTF_EXTENDEDKEY, KEYEVENTF_SCANCODE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP,
+        MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN,
+        MOUSEEVENTF_RIGHTUP,
     };
     const FLAGS: usize = UNION + offset_of!(MOUSEINPUT, dwFlags);
     let count = codes.len() + usize::from(dx != 0 || dy != 0);
@@ -71,13 +72,20 @@ fn packet<'py>(py: Python<'py>, codes: &[i16], dx: i32, dy: i32) -> PyResult<Bou
                 -4 => MOUSEEVENTF_MIDDLEUP,
                 _ => {
                     const KEY_FLAGS: usize = UNION + offset_of!(KEYBDINPUT, dwFlags);
-                    let vk = code.unsigned_abs();
+                    // The low byte retains the approved VK for ownership checks.
+                    let vk = code.unsigned_abs() & 255;
+                    let scan = code.unsigned_abs() >> 8;
                     let mut flags = if code < 0 { KEYEVENTF_KEYUP } else { 0 };
                     if (33..=46).contains(&vk) {
                         flags |= KEYEVENTF_EXTENDEDKEY;
                     }
                     event[..4].copy_from_slice(&INPUT_KEYBOARD.to_le_bytes());
-                    event[UNION..UNION + 2].copy_from_slice(&vk.to_le_bytes());
+                    if scan != 0 {
+                        flags |= KEYEVENTF_SCANCODE;
+                        event[UNION + 2..UNION + 4].copy_from_slice(&scan.to_le_bytes());
+                    } else {
+                        event[UNION..UNION + 2].copy_from_slice(&vk.to_le_bytes());
+                    }
                     event[KEY_FLAGS..KEY_FLAGS + 4].copy_from_slice(&flags.to_le_bytes());
                     continue;
                 }
@@ -99,16 +107,21 @@ pub fn run_timeline(py: Python<'_>, steps: Vec<Step>, emit: &Bound<'_, PyAny>) -
         || steps.len() > 12
         || steps.iter().map(|s| u64::from(s.3)).sum::<u64>() > 5000
         || steps.iter().any(|(codes, x, y, ms, hold)| {
-            codes.len() > 4
-                || codes.iter().any(|c| !(1..=255).contains(&c.unsigned_abs()))
+            let drag = *hold && matches!(codes.as_slice(), [1 | 2 | 4]) && (*x != 0 || *y != 0);
+            codes.len() > 5
+                || codes
+                    .iter()
+                    .any(|c| c.unsigned_abs() > 32767 || c.unsigned_abs() & 255 == 0)
                 || x.unsigned_abs() > 4096
                 || y.unsigned_abs() > 4096
-                || (!codes.is_empty() && (*x != 0 || *y != 0 || (!hold && *ms != 0)))
+                || (drag && *ms < 40)
+                || (!drag && !codes.is_empty() && (*x != 0 || *y != 0 || (!hold && *ms != 0)))
                 || (*hold && (*ms == 0 || codes.is_empty() || codes.iter().any(|&c| c < 0)))
         })
     {
         return Err(PyValueError::new_err("Invalid bounded input timeline"));
     }
+    let mut clock = Instant::now();
     for (i, (mut codes, dx, dy, ms, hold)) in steps.into_iter().enumerate() {
         let dispatch = |codes: &[i16], x, y, done: bool| -> PyResult<()> {
             emit.call1((i, codes, x, y, packet(py, codes, x, y)?, done))?;
@@ -117,6 +130,7 @@ pub fn run_timeline(py: Python<'_>, steps: Vec<Step>, emit: &Bound<'_, PyAny>) -
         if !codes.is_empty() {
             dispatch(&codes, 0, 0, !hold)?;
             if !hold {
+                clock = Instant::now();
                 continue;
             }
             codes.reverse();
@@ -124,9 +138,16 @@ pub fn run_timeline(py: Python<'_>, steps: Vec<Step>, emit: &Bound<'_, PyAny>) -
                 *c = -*c;
             }
         }
-        // Measure a hold from accepted down, not from the start of validation.
-        let start = Instant::now();
-        let interval = if dx != 0 || dy != 0 { 8 } else { 5 };
+        // Use one absolute clock for consecutive movements. Re-anchor at
+        // an acknowledged down so policy latency cannot shorten a hold.
+        let moving = dx != 0 || dy != 0;
+        let drag = hold && moving;
+        if hold || !moving {
+            clock = Instant::now();
+        }
+        let start = clock;
+        clock += Duration::from_millis(ms.into());
+        let interval = if moving { 6 } else { 5 };
         let ticks = ms.div_ceil(interval).max(1);
         let mut last = (0, 0);
         let mut tick = 1;
@@ -141,17 +162,23 @@ pub fn run_timeline(py: Python<'_>, steps: Vec<Step>, emit: &Bound<'_, PyAny>) -
                 let elapsed = start.elapsed().as_micros().min(u128::from(ms) * 1000);
                 tick = tick.max((elapsed * u128::from(ticks) / (u128::from(ms) * 1000)) as u32);
             }
-            let next = (
-                dx * tick as i32 / ticks as i32,
-                dy * tick as i32 / ticks as i32,
-            );
+            // A drag settles on the source and destination for two ticks
+            // each. Deliver the exact endpoint before a separate button up,
+            // even when overdue ticks were coalesced.
+            let (at, span) = if drag {
+                (tick.saturating_sub(2).min(ticks - 4), ticks - 4)
+            } else {
+                (tick, ticks)
+            };
+            let next = (dx * at as i32 / span as i32, dy * at as i32 / span as i32);
             let done = tick == ticks;
-            dispatch(
-                if done { &codes } else { &[] },
-                next.0 - last.0,
-                next.1 - last.1,
-                done,
-            )?;
+            let (x, y) = (next.0 - last.0, next.1 - last.1);
+            if done && drag && (x != 0 || y != 0) {
+                dispatch(&[], x, y, false)?;
+                dispatch(&codes, 0, 0, true)?;
+            } else {
+                dispatch(if done { &codes } else { &[] }, x, y, done)?;
+            }
             last = next;
             tick += 1;
         }

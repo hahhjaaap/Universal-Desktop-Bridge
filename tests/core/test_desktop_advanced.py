@@ -3,7 +3,7 @@
 import sys
 import time
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 
@@ -86,7 +86,8 @@ def test_region_capture_cannot_escape_active_display():
             desktop.display_capture(-1, box)
 
 
-def test_drag_releases_injected_button_when_user_moves_pointer():
+@pytest.mark.parametrize("note_fails", [False, True])
+def test_drag_releases_on_pointer_takeover_or_control_failure(note_fails):
     desktop = Desktop.__new__(Desktop)
     desktop.checked_point = lambda *a: None
     desktop.interactive = lambda: None
@@ -105,11 +106,13 @@ def test_drag_releases_injected_button_when_user_moves_pointer():
     )
     flags = []
     points = []
-    reads = iter([(0, 0), (100, 100)])
+    reads = iter([(0, 0), (0, 0), (100, 100)])
     api = SimpleNamespace(
         SetCursorPos=lambda p: points.append(p), GetCursorPos=lambda: next(reads)
     )
-    desktop.send = lambda hwnd, events: flags.extend(e.data.mi.dwFlags for e in events)
+    if note_fails:
+        desktop.control = Mock()
+        desktop.control.note_injected.side_effect = [None, PolicyError("note failed")]
 
     def send_input(n, events, size):
         flags.extend(events[i].data.mi.dwFlags for i in range(n))
@@ -120,7 +123,9 @@ def test_drag_releases_injected_button_when_user_moves_pointer():
         patch.dict(sys.modules, {"win32api": api}),
         patch("udb.computer_desktop.time.sleep", lambda _: None),
     ):
-        with pytest.raises(PolicyError, match="User moved"):
+        with pytest.raises(
+            PolicyError, match="note failed" if note_fails else "User moved"
+        ):
             desktop.mouse_action(10, "drag", 10, 10, 0, 0, 100, "left")
     assert flags == [2, 4]
-    assert points == [(0, 0), (2, 2)]
+    assert points == ([(0, 0)] if note_fails else [(0, 0), (2, 2)])

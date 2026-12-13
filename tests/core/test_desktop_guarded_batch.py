@@ -5,6 +5,8 @@ All conditions use exact local evidence and do not replay mutating actions.
 
 from __future__ import annotations
 
+import pytest
+
 from udb.computer_desktop import Desktop
 from udb.core import PolicyError
 
@@ -107,7 +109,6 @@ def test_all_invalid_guards_reject_before_any_action():
         {"depends_on": [False]},
         {"depends_on": [0, 0]},
     ]
-    import pytest
 
     for item in malformed:
         with pytest.raises(PolicyError):
@@ -117,12 +118,15 @@ def test_all_invalid_guards_reject_before_any_action():
     assert not calls
 
 
-def test_mutation_verification_mismatch_is_unknown_and_never_retried():
+@pytest.mark.parametrize(
+    "evidence", [{"requested": False}, {"some_unrelated_field": True}]
+)
+def test_missing_or_mismatched_mutation_evidence_stops_without_retry(evidence):
     calls = []
 
     def dispatch(action, window_id=""):
         calls.append(action)
-        return {"requested": False}
+        return evidence
 
     result = fake_desktop(dispatch).batch(
         "window",
@@ -134,25 +138,6 @@ def test_mutation_verification_mismatch_is_unknown_and_never_retried():
     assert not result["ok"]
     assert result["failed_index"] == 0 and result["completed_steps"] == 0
     assert result["outcome_unknown"] is True
-    assert calls == ["invoke"]
-
-
-def test_missing_mutation_evidence_does_not_run_next_step():
-    calls = []
-
-    def dispatch(action, window_id=""):
-        calls.append(action)
-        return {"some_unrelated_field": True}
-
-    result = fake_desktop(dispatch).batch(
-        "window",
-        [
-            {"action": "invoke", "verify": {"field": "requested", "equals": True}},
-            {"action": "click"},
-        ],
-    )
-    assert not result["ok"]
-    assert result["failed_index"] == 0 and result["outcome_unknown"] is True
     assert calls == ["invoke"]
 
 

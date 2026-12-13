@@ -12,6 +12,7 @@ import shutil
 import threading
 import time
 import uuid
+from functools import cached_property
 
 from . import hyperspeed_perf as perf
 from .browser_actions import dispatch_browser
@@ -45,6 +46,14 @@ def pending_inbox_commands(folder):
 
 
 class HostService:
+    @cached_property
+    def batches(self):
+        return BatchRunner()
+
+    @cached_property
+    def captures(self):
+        return CaptureCache()
+
     def __init__(self, agent, *, browser_startup_timeout=None):
         self.agent = agent
         self.browser_startup_timeout = browser_startup_timeout
@@ -68,8 +77,6 @@ class HostService:
         self.operation_detail = None
         self.last_operation = None
         self.operation_counts = {"completed": 0, "failed": 0}
-        self.batches = BatchRunner()
-        self.captures = CaptureCache()
         from .desktop_control import PauseHotkey
 
         self.pause_hotkey = PauseHotkey(agent)
@@ -128,9 +135,7 @@ class HostService:
             operation_detail=getattr(self, "operation_detail", None),
             last_operation=getattr(self, "last_operation", None),
             operation_counts=dict(getattr(self, "operation_counts", {})),
-            capture_streams=len(
-                getattr(getattr(self, "captures", None), "streams", {})
-            ),
+            capture_streams=len(self.captures.streams),
             host_mouse_keyboard=False,
             existing_user_windows=False,
             native_apps=["workspace"],
@@ -197,8 +202,7 @@ class HostService:
                 continue  # Keep failed cleanup tracked and maintain the other sessions.
 
     def _close(self, sid):
-        if getattr(self, "captures", None):
-            self.captures.stop(sid)
+        self.captures.stop(sid)
         row = self.sessions.get(sid)
         if row:
             row["closing"] = True
@@ -282,18 +286,11 @@ class HostService:
             from .host_workspace import Workspace
 
             obj = Workspace(self.agent.home, sid)
-        # Establish one expiry timestamp for the created session and its
-        # response, without a second dictionary read after browser startup.
-        expires = time.time() + duration
-        self.sessions[sid] = dict(kind=kind, task=task, expires=expires, object=obj)
-        self.agent.audit("host_start", dict(session_id=sid, kind=kind))
-        return dict(
-            session_id=sid,
-            kind=kind,
-            no_user_input=True,
-            tabs=obj.listing() if kind == "browser" else [],
-            expires=expires,
+        self.sessions[sid] = dict(
+            kind=kind, task=task, expires=time.time() + duration, object=obj
         )
+        self.agent.audit("host_start", dict(session_id=sid, kind=kind))
+        return sid
 
     def _open_browser(self, args):
         sid = args.get("session_id")
@@ -302,9 +299,7 @@ class HostService:
         open_deadline = time.monotonic() + 20
         url = validate_url(args.get("url", "about:blank"))
         created_session = False
-        if sid:
-            self._session(sid, kind="browser")
-        else:
+        if not sid:
             for existing_sid, row in list(self.sessions.items()):
                 if row["kind"] != "browser":
                     continue
@@ -314,13 +309,12 @@ class HostService:
                     sid = existing_sid
                     break
             if not sid:
-                started = self._start_session(
+                sid = self._start_session(
                     dict(kind="browser", task="Open a UDB-owned background web page")
                 )
-                sid = started["session_id"]
                 created_session = True
         # Never replay a navigation or fall back to a visible user browser.
-        obj = self.sessions[sid]["object"]
+        obj = self._session(sid, kind="browser")["object"]
         obj.deadline = open_deadline
         if getattr(obj, "visible", False):
             raise PolicyError(
@@ -383,7 +377,10 @@ class HostService:
             if sid is None:
                 sid = self._start_session(
                     dict(kind="browser", task="Local owner browser login")
-                )["session_id"]
+                )
+                self.sessions[sid][
+                    "object"
+                ].listing()  # Validate targets before handoff.
             obj = self._session(sid, kind="browser")["object"]
             obj.deadline = time.monotonic() + 20
             if visible:
@@ -408,8 +405,6 @@ class HostService:
         opening_browser = op == "browser" and args.get("action") == "open"
         if op == "browser" and args.get("action") in {"capture_stop", "capture_status"}:
             self._session(args.get("session_id"), kind="browser")
-            if not hasattr(self, "captures"):
-                self.captures = CaptureCache()
             if args["action"] == "capture_stop":
                 return self.captures.stop(args["session_id"], args.get("tab_id", ""))
             return self.captures.status(args["session_id"], args.get("tab_id", ""))
@@ -419,7 +414,15 @@ class HostService:
         if opening_browser:
             return self._open_browser(args)
         if op == "start":
-            return self._start_session(args)
+            sid = self._start_session(args)
+            row = self.sessions[sid]
+            return dict(
+                session_id=sid,
+                kind=row["kind"],
+                no_user_input=True,
+                tabs=row["object"].listing() if row["kind"] == "browser" else [],
+                expires=row["expires"],
+            )
         row = self._session(args.get("session_id"))
         obj = row["object"]
         action = args.get("action")
@@ -432,12 +435,8 @@ class HostService:
                     "The owner has browser control; return it to background in the local UDB manager"
                 )
             if action in {"batch", "fastpath"}:
-                if not hasattr(self, "batches"):
-                    self.batches = BatchRunner()
                 return self.batches.run(self, obj, args)
             if action in {"capture_start", "cached_screenshot"}:
-                if not hasattr(self, "captures"):
-                    self.captures = CaptureCache()
                 sid, tab = args.get("session_id"), args.get("tab_id", "")
                 if action == "capture_start":
                     return self.captures.start(self, sid, tab)
@@ -445,7 +444,7 @@ class HostService:
             if action in {"upload", "download"}:
                 return self._browser_transfer(obj, args)
             result = dispatch_browser(obj, args)
-            if action == "close_tab" and getattr(self, "captures", None):
+            if action == "close_tab":
                 self.captures.stop(args.get("session_id"), args.get("tab_id", ""))
             from .browser_actions import attach_post_observation
 
@@ -627,7 +626,7 @@ class HostService:
                             processed = self._process_command(p) or processed
                         except Exception:
                             continue  # A bad/locked entry must not block the rest of the inbox.
-                    if getattr(self, "captures", None):
+                    if self.captures.streams:
                         with self.lock:
                             self.captures.tick(self)
                     now = time.monotonic()
@@ -637,7 +636,7 @@ class HostService:
                 except Exception:
                     pass  # Transient mailbox errors are retried on the next poll.
                 poll = 0.06 if processed else min(_IDLE_POLL_SECONDS, poll * 1.5)
-                if getattr(getattr(self, "captures", None), "streams", {}):
+                if self.captures.streams:
                     poll = min(poll, 0.05)
                 watcher.wait(poll, self.stop_event)
         finally:

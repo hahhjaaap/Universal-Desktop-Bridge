@@ -741,32 +741,24 @@ class Browser(BrowserInputMixin):
         for target in page_targets:
             tab = target["targetId"]
             safe_url = self._safe_page_url(target.get("url", ""))
-            if not safe_url:
-                self.tabs.pop(tab, None)
-                getattr(self, "_identity_contexts", {}).pop(tab, None)
-                try:
-                    self.call("Target.closeTarget", dict(targetId=tab), timeout=2)
-                except Exception:
-                    pass
-                continue
-            safe_pages[tab] = safe_url
-            if tab in self.tabs:
-                continue
-            # Popups created by pages in our private profile are adopted up to
-            # the same cap as explicitly opened tabs.
-            if len(self.tabs) >= LIMITS["max_tabs"]:
-                try:
-                    self.call("Target.closeTarget", dict(targetId=tab), timeout=2)
-                except Exception:
-                    pass
-                continue
+            if safe_url:
+                safe_pages[tab] = safe_url
+                if tab in self.tabs:
+                    continue
+                # Adopt private-profile popups up to the explicit tab cap.
+                if len(self.tabs) < LIMITS["max_tabs"]:
+                    try:
+                        self.attach(tab)
+                        continue
+                    except Exception:
+                        pass
+            # Never keep unsupported, over-limit or partially attached pages.
+            self.tabs.pop(tab, None)
+            getattr(self, "_identity_contexts", {}).pop(tab, None)
             try:
-                self.attach(tab)
+                self.call("Target.closeTarget", dict(targetId=tab), timeout=2)
             except Exception:
-                try:
-                    self.call("Target.closeTarget", dict(targetId=tab), timeout=2)
-                except Exception:
-                    pass
+                pass
         return [
             dict(
                 tab_id=t["targetId"],

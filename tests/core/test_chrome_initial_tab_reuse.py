@@ -127,6 +127,7 @@ def test_host_first_open_uses_seed_but_repeated_or_explicit_opens_create_tabs(
             spawned.append(self)
 
         def listing(self):
+            self.actions.append("listing")
             return [
                 {"tab_id": str(i), "url": url, "owner": "UDB"}
                 for i, url in enumerate(self.urls)

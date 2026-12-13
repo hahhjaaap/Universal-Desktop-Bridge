@@ -16,7 +16,6 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-
 # Exact published baselines, not mutable "latest" downloads. The 0.16.0
 # release ZIP digest agrees with its published SHA256SUMS and the asset
 # digest; the installer digest was checked against the downloaded bytes.

@@ -446,3 +446,25 @@ def test_guarded_click_phase_is_returned_only_as_bounded_metadata_without_replay
     assert cached["replayed"] is False
     assert cached["state"] == "outcome_unknown"
     call.assert_called_once()
+
+
+def test_fastpath_compiles_once_and_reads_one_receipt_after_eviction(
+    engine, monkeypatch
+):
+    compile_once = Mock(wraps=batches.compile_plan)
+    read = Mock(wraps=batches._read_json)
+    dispatch = Mock(return_value={"ok": True})
+    monkeypatch.setattr(batches, "compile_plan", compile_once)
+    monkeypatch.setattr(batches, "_read_json", read)
+    monkeypatch.setattr(batches, "dispatch_browser", dispatch)
+    payload = dict(
+        args([{"action": "click", "selector": "#submit"}]), action="fastpath"
+    )
+    result = engine.dispatch("browser", payload)
+    assert result["completed_steps"] == 1 and compile_once.call_count == 1
+    engine.batches.results.clear()
+    read.reset_mock()
+    receipt = engine.dispatch("browser", payload)
+    assert not receipt["replayed"] and not receipt["result_available"]
+    assert "digest" not in receipt and read.call_count == 1
+    assert dispatch.call_count == 1

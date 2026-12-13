@@ -742,27 +742,44 @@ class Agent(AutonomyMixin):
             )
             if claimed.rowcount != 1:
                 raise PolicyError("Request already consumed by another local manager")
+        _, result = self._run_claimed(rid, row["kind"], p, "decision")
+        return result
+
+    def _run_claimed(self, rid, kind, p, event):
+        """Only called after a committed local claim. Never retry a failed action."""
+        details = {"id": rid}
         try:
-            if (
-                row["kind"] != "media"
-                and str(self.project(p["project"])[1]) != p["root"]
-            ):
-                raise PolicyError("Project root changed since proposal")
-            if row["kind"] == "write":
+            if event == "decision":
+                if kind != "media" and str(self.project(p["project"])[1]) != p["root"]:
+                    raise PolicyError("Project root changed since proposal")
+            elif event == "sandbox_grant_dispatch" and kind in ("desktop", "job"):
+                if not self.sandbox_authorization(
+                    p["project"], p["root"], p["authorization"]
+                ):
+                    raise PolicyError("Sandbox grant revoked or project root changed")
+            elif event == "auto_media" and kind == "media":
+                if not self.media_autonomy():
+                    raise PolicyError("Media autonomy revoked")
+            elif event == "auto_write" and kind == "write":
+                # auto_apply_write holds the owner lock from authorization to audit.
+                details.update(project=p["project"], path=p["path"])
+            else:
+                raise PolicyError("Invalid execution scope")
+            if kind == "write":
                 result = self.apply_write(rid, p)
-            elif row["kind"] == "job":
+            elif kind == "job":
                 result = self.start_job(rid, p)
-            elif row["kind"] == "desktop":
+            elif kind == "desktop":
                 from .desktop_vm import launch
 
                 result = launch(self, rid, p)
-            elif row["kind"] == "media":
+            elif kind == "media":
                 from .media import run_download
 
                 result = run_download(self, rid, p)
             else:
                 raise PolicyError("Unknown request kind")
-            status = "applied" if row["kind"] in ("write", "media") else "started"
+            status = "applied" if kind in ("write", "media") else "started"
         except Exception as e:
             result, status = {"error": str(e)}, "failed"
         with self.connect() as c:
@@ -770,8 +787,8 @@ class Agent(AutonomyMixin):
                 "UPDATE requests SET status=?,result=? WHERE id=?",
                 (status, canonical(result), rid),
             )
-        self.audit("decision", {"id": rid, "status": status})
-        return result
+        self.audit(event, dict(details, status=status))
+        return status, result
 
     def apply_write(self, rid, payload):
         project, rel = payload["project"], payload["path"]

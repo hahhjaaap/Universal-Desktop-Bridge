@@ -12,6 +12,7 @@ from types import SimpleNamespace
 
 from udb import browser_batch
 from udb.computer_desktop import Desktop
+from udb.core import Agent
 from udb.desktop_guest import validate_steps
 from udb.protocol import annotate
 from udb.proxy import normalized_output
@@ -33,6 +34,12 @@ def measure(fn, count=120):
 
 
 def benchmark(folder):
+    agent = Agent(folder / "idle")
+
+    def idle():
+        agent.pump_sandbox_queue_local()
+        agent.pump_media_queue_local()
+
     desktop = Desktop.__new__(Desktop)
     steps = [{"action": "control_status"} for _ in range(12)]
     guest = [{"action": "type", "text": "Thử nghiệm" * 30} for _ in range(12)]
@@ -66,6 +73,7 @@ def benchmark(folder):
     assert desktop.batch("", steps)["completed_steps"] == 12
     assert runner.run(service, None, request)["state"] == "completed"
     return {
+        "idle_queue_poll": measure(getattr(agent, "pump_queues_local", idle), 30),
         "desktop_status_batch": measure(lambda: desktop.batch("", steps)),
         "browser_receipt_lookup": measure(
             lambda: runner.run(service, None, request), 30

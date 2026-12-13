@@ -46,33 +46,43 @@ class AutonomyMixin:
         )
     )
 
-    def source_autonomy_authorization(self, project, root, token=None):
+    def _project_grant(self, project, root, token, *, write):
+        query = (
+            "SELECT token FROM source_grants WHERE project=? AND root=?"
+            if write
+            else "SELECT token FROM sandbox_grants WHERE project=? AND root=?"
+        )
         with self.connect() as c:
-            row = c.execute(
-                "SELECT * FROM source_grants WHERE project=? AND root=?",
-                (project, root),
-            ).fetchone()
+            row = c.execute(query, (project, root)).fetchone()
         if not row or (token is not None and row["token"] != token):
             return None
         try:
             record, actual = self.project(project)
-            if str(actual) != root or not record["writable"]:
-                return None
+            if str(actual) == root and (not write or record["writable"]):
+                return row["token"]
         except PolicyError:
             return None
-        return row["token"]
+        return None
+
+    def _granted_projects(self, *, write):
+        query = (
+            "SELECT project,root,token FROM source_grants ORDER BY project"
+            if write
+            else "SELECT project,root,token FROM sandbox_grants ORDER BY project"
+        )
+        with self.connect() as c:
+            rows = c.execute(query).fetchall()
+        return [
+            project
+            for project, root, token in rows
+            if self._project_grant(project, root, token, write=write)
+        ]
+
+    def source_autonomy_authorization(self, project, root, token=None):
+        return self._project_grant(project, root, token, write=True)
 
     def source_autonomy_projects(self):
-        with self.connect() as c:
-            rows = [
-                dict(r)
-                for r in c.execute("SELECT * FROM source_grants ORDER BY project")
-            ]
-        return [
-            r["project"]
-            for r in rows
-            if self.source_autonomy_authorization(r["project"], r["root"], r["token"])
-        ]
+        return self._granted_projects(write=True)
 
     def set_source_autonomy_local(self, project, enabled):
         record, root = self.project(project)
@@ -110,34 +120,14 @@ class AutonomyMixin:
                     "Owner auto-write grant revoked or project root changed"
                 )
             rid = request_id or uuid.uuid4().hex
-            h = digest(canonical(payload).encode())
+            data = canonical(payload)
+            h = digest(data.encode())
             with self.connect() as c:
                 c.execute(
                     "INSERT INTO requests VALUES (?,?,?,?,?,?,?)",
-                    (
-                        rid,
-                        "write",
-                        canonical(payload),
-                        h,
-                        time.time(),
-                        "executing",
-                        "{}",
-                    ),
+                    (rid, "write", data, h, time.time(), "executing", "{}"),
                 )
-            try:
-                result = self.apply_write(rid, payload)
-                state = "applied"
-            except Exception as e:
-                result, state = {"error": str(e)}, "failed"
-            with self.connect() as c:
-                c.execute(
-                    "UPDATE requests SET status=?,result=? WHERE id=?",
-                    (state, canonical(result), rid),
-                )
-            self.audit(
-                "auto_write",
-                {"id": rid, "project": project, "path": relative, "status": state},
-            )
+            state, result = self._run_claimed(rid, "write", payload, "auto_write")
             if state == "failed":
                 raise PolicyError(result["error"])
             return {
@@ -173,63 +163,90 @@ class AutonomyMixin:
             },
         )
 
-    def pump_media_queue_local(self):
-        # This function is only called by the Windows-owned DesktopController.
-        # Downloads run asynchronously; no script or arbitrary command is accepted.
-        t = getattr(self, "_media_thread", None)
-        if t is not None and t.is_alive():
-            return
+    def pump_queues_local(self):
+        # One indexed read for both queues during the idle GUI tick. A positive
+        # hint confers no authority: each worker still claims under BEGIN IMMEDIATE.
+        with self.connect() as c:
+            pending = c.execute(
+                "SELECT 1 FROM requests WHERE status IN ('queued_sandbox','queued_media') LIMIT 1"
+            ).fetchone()
+        if pending:
+            self.pump_sandbox_queue_local()
+            self.pump_media_queue_local()
+
+    def _claim_queued(self, queue):
         with self.lock, self.connect() as c:
             c.execute("BEGIN IMMEDIATE")
             c.execute(
-                "UPDATE requests SET status='expired' WHERE status='queued_media' AND created<?",
-                (time.time() - 600,),
+                "UPDATE requests SET status='expired' WHERE status=? AND created<?",
+                (queue, time.time() - 600),
             )
-            row = c.execute(
-                "SELECT * FROM requests WHERE status='queued_media' ORDER BY created LIMIT 1"
-            ).fetchone()
-            if row is None:
-                return
             if (
-                not self.media_autonomy()
-                or row["kind"] != "media"
-                or digest(row["payload"].encode()) != row["hash"]
+                queue == "queued_sandbox"
+                and c.execute(
+                    "SELECT 1 FROM jobs WHERE status IN ('running','reviewing','stopping') LIMIT 1"
+                ).fetchone()
             ):
-                c.execute(
-                    "UPDATE requests SET status='rejected',result=? WHERE id=?",
-                    (
-                        canonical(
-                            {
-                                "error": "Media grant missing, revoked or request modified"
-                            }
-                        ),
-                        row["id"],
-                    ),
-                )
                 return
-            c.execute(
-                "UPDATE requests SET status='executing' WHERE id=? AND status='queued_media'",
-                (row["id"],),
-            )
-            rid = row["id"]
-            payload = json.loads(row["payload"])
-
-        def worker():
-            try:
-                if not self.media_autonomy():
-                    raise PolicyError("Media autonomy revoked")
-                from .media import run_download
-
-                result = run_download(self, rid, payload)
-                state = "applied"
-            except Exception as e:
-                result, state = {"error": str(e)}, "failed"
-            with self.connect() as c:
+            row = c.execute(
+                "SELECT * FROM requests WHERE status=? ORDER BY created LIMIT 1",
+                (queue,),
+            ).fetchone()
+            if not row:
+                return
+            if queue == "queued_media":
+                valid = (
+                    self.media_autonomy()
+                    and row["kind"] == "media"
+                    and digest(row["payload"].encode()) == row["hash"]
+                )
+                failure, error = (
+                    "rejected",
+                    "Media grant missing, revoked or request modified",
+                )
+            elif queue == "queued_sandbox":
+                payload = json.loads(row["payload"])
+                token = json.loads(row["result"]).get("authorization")
+                grant = c.execute(
+                    "SELECT token FROM sandbox_grants WHERE project=? AND root=?",
+                    (payload.get("project"), payload.get("root")),
+                ).fetchone()
+                valid = (
+                    row["kind"] in ("desktop", "job")
+                    and grant
+                    and grant["token"] == token
+                    and digest(canonical(payload).encode()) == row["hash"]
+                )
+                failure, error = "failed", "Sandbox authorization invalid or revoked"
+            else:
+                raise PolicyError("Unknown execution queue")
+            if not valid:
                 c.execute(
                     "UPDATE requests SET status=?,result=? WHERE id=?",
-                    (state, canonical(result), rid),
+                    (failure, canonical({"error": error}), row["id"]),
                 )
-            self.audit("auto_media", {"id": rid, "status": state})
+                return
+            if queue == "queued_media":
+                payload = json.loads(row["payload"])
+            else:
+                payload["authorization"] = token
+            claimed = c.execute(
+                "UPDATE requests SET status='executing' WHERE id=? AND status=?",
+                (row["id"], queue),
+            )
+            if claimed.rowcount == 1:
+                return row["id"], row["kind"], payload
+
+    def pump_media_queue_local(self):
+        t = getattr(self, "_media_thread", None)
+        if t is not None and t.is_alive():
+            return
+        claim = self._claim_queued("queued_media")
+        if not claim:
+            return
+
+        def worker():
+            self._run_claimed(*claim, "auto_media")
 
         self._media_thread = threading.Thread(
             target=worker, name="UDBAutoMedia", daemon=True
@@ -237,32 +254,10 @@ class AutonomyMixin:
         self._media_thread.start()
 
     def sandbox_authorization(self, project, root, token=None):
-        """Read-only scope check. No MCP tool can create or widen this grant."""
-        with self.connect() as c:
-            row = c.execute(
-                "SELECT * FROM sandbox_grants WHERE project=? AND root=?",
-                (project, root),
-            ).fetchone()
-        if not row or (token is not None and row["token"] != token):
-            return None
-        try:
-            if str(self.project(project)[1]) != root:
-                return None
-        except PolicyError:
-            return None
-        return row["token"]
+        return self._project_grant(project, root, token, write=False)
 
     def sandbox_autonomy_projects(self):
-        with self.connect() as c:
-            rows = [
-                dict(r)
-                for r in c.execute("SELECT * FROM sandbox_grants ORDER BY project")
-            ]
-        return [
-            r["project"]
-            for r in rows
-            if self.sandbox_authorization(r["project"], r["root"], r["token"])
-        ]
+        return self._granted_projects(write=False)
 
     def set_sandbox_autonomy_local(self, project, enabled):
         """Owner-only local setting, never exported by MCP. Does not grant host writes."""
@@ -315,65 +310,7 @@ class AutonomyMixin:
         )
 
     def pump_sandbox_queue_local(self):
-        """GUI-owned executor for previously granted scopes; never calls decide_local."""
-        with self.lock, self.connect() as c:
-            c.execute("BEGIN IMMEDIATE")
-            c.execute(
-                "UPDATE requests SET status='expired' WHERE status='queued_sandbox' AND created<?",
-                (time.time() - 600,),
-            )
-            if c.execute(
-                "SELECT count(*) FROM jobs WHERE status IN ('running','reviewing','stopping')"
-            ).fetchone()[0]:
-                return
-            row = c.execute(
-                "SELECT * FROM requests WHERE status='queued_sandbox' ORDER BY created LIMIT 1"
-            ).fetchone()
-            if not row:
-                return
-            p = json.loads(row["payload"])
-            authorization = json.loads(row["result"]).get("authorization")
-            grant = c.execute(
-                "SELECT token FROM sandbox_grants WHERE project=? AND root=?",
-                (p.get("project"), p.get("root")),
-            ).fetchone()
-            if (
-                row["kind"] not in ("desktop", "job")
-                or not grant
-                or grant["token"] != authorization
-                or digest(canonical(p).encode()) != row["hash"]
-            ):
-                c.execute(
-                    "UPDATE requests SET status='failed',result=? WHERE id=?",
-                    (
-                        canonical(
-                            {"error": "Sandbox authorization invalid or revoked"}
-                        ),
-                        row["id"],
-                    ),
-                )
-                return
-            c.execute(
-                "UPDATE requests SET status='executing' WHERE id=? AND status='queued_sandbox'",
-                (row["id"],),
-            )
-        try:
-            if not self.sandbox_authorization(p["project"], p["root"], authorization):
-                raise PolicyError("Sandbox grant revoked or project root changed")
-            p["authorization"] = authorization
-            if row["kind"] == "job":
-                result = self.start_job(row["id"], p)
-            else:
-                from .desktop_vm import launch
-
-                result = launch(self, row["id"], p)
-            state = "started"
-        except Exception as e:
-            result, state = {"error": str(e)}, "failed"
-        with self.connect() as c:
-            c.execute(
-                "UPDATE requests SET status=?,result=? WHERE id=?",
-                (state, canonical(result), row["id"]),
-            )
-        self.audit("sandbox_grant_dispatch", {"id": row["id"], "status": state})
-        return result
+        claim = self._claim_queued("queued_sandbox")
+        if claim:
+            _, result = self._run_claimed(*claim, "sandbox_grant_dispatch")
+            return result

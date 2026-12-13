@@ -29,7 +29,7 @@ def test_automation_queue_failure_does_not_expose_private_exception(
     def fail():
         raise RuntimeError(secret)
 
-    monkeypatch.setattr(controller.agent, "pump_sandbox_queue_local", fail)
+    monkeypatch.setattr(controller.agent, "pump_queues_local", fail)
     controller._sandbox_monitor()
     assert secret not in controller.error
     assert "Automation queue failed" in controller.error

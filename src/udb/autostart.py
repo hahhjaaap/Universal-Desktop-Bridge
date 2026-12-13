@@ -186,6 +186,26 @@ def status(settings, backend=None):
         }
 
 
+def fresh_profile(home):
+    """Check before Agent creates the database. Never infer consent from a missing Run value."""
+    for name in ("state", "cloud-pairing.json", "installation.json", "udb.toml"):
+        try:
+            (home / name).lstat()
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return False
+        return False
+    return True
+
+
+def enable_new_gui(settings, backend=None):
+    """New frozen profiles only. Preserve a pre-existing or Windows-disabled helper."""
+    if script_path(settings).exists() or status(settings, backend)["enabled"]:
+        return
+    set_gui_startup(settings, True, backend)
+
+
 def set_gui_startup(settings, enabled, backend=None):
     """Manage only the exact GUI entry this wizard owns. No credentials in HKCU."""
     if backend is None:
@@ -196,7 +216,7 @@ def set_gui_startup(settings, enabled, backend=None):
         if not current["matches_current"] or not current.get("gui_enabled"):
             raise CommandError("Existing Windows startup entry preserved.")
         if not enabled:
-            run(settings, "disable", backend=backend)
+            _disable(settings, backend)
     elif enabled:
         if script_path(settings).exists() and read_text(
             script_path(settings), 65536
@@ -208,6 +228,19 @@ def set_gui_startup(settings, enabled, backend=None):
             backend.HKEY_CURRENT_USER, RUN_KEY, 0, backend.KEY_SET_VALUE
         ) as key:
             backend.SetValueEx(key, identity(settings.home), 0, backend.REG_SZ, value)
+
+
+def _disable(settings, backend):
+    try:
+        with backend.OpenKey(
+            backend.HKEY_CURRENT_USER, RUN_KEY, 0, backend.KEY_SET_VALUE
+        ) as key:
+            backend.DeleteValue(key, identity(settings.home))
+    except FileNotFoundError:
+        pass
+    path = script_path(settings)
+    if path.is_file() and read_text(path, 65536).startswith(SCRIPT_HEADER):
+        path.unlink()
 
 
 def run(settings, action, *, as_json=False, backend=None, cloud_agent=False):
@@ -250,16 +283,7 @@ def run(settings, action, *, as_json=False, backend=None, cloud_agent=False):
         ) as key:
             backend.SetValueEx(key, identity(settings.home), 0, backend.REG_SZ, value)
     elif action == "disable":
-        try:
-            with backend.OpenKey(
-                backend.HKEY_CURRENT_USER, RUN_KEY, 0, backend.KEY_SET_VALUE
-            ) as key:
-                backend.DeleteValue(key, identity(settings.home))
-        except FileNotFoundError:
-            pass
-        path = script_path(settings)
-        if path.is_file() and read_text(path, 65536).startswith(SCRIPT_HEADER):
-            path.unlink()
+        _disable(settings, backend)
     report = status(settings, backend)
     print(
         json.dumps(report)

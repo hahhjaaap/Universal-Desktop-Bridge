@@ -4,6 +4,7 @@ import html
 import time
 
 from PySide6.QtCore import Qt, QThreadPool
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
@@ -13,20 +14,16 @@ from PySide6.QtWidgets import (
     QSystemTrayIcon,
     QTreeWidget,
     QTreeWidgetItem,
-    QVBoxLayout,
-    QWidget,
 )
 
 from .activity import event_status
-from .activity_presenter import ActivityFeed, describe, event_state, summary
+from .activity_gui import event_title
+from .activity_presenter import ActivityFeed, event_state, summary
+from .bridge_style import Button, box, brand, card, text, vector
+from .bridge_style import strings as tr_text
 from .manager_widgets import (
-    ACCENT,
-    MotionButton,
     StatusPill,
     Worker,
-    icon,
-    label,
-    panel,
     row,
 )
 from .ui_theme import current_theme
@@ -40,122 +37,128 @@ class QuickControls(QDialog):
         self.worker = None
         self.feed = ActivityFeed(owner.agent.home)
         self.events = []
-        self.setWindowTitle("UDB · Điều khiển nhanh")
-        self.setWindowIcon(icon("brand", ACCENT, 32))
-        self.resize(480, 670)
-        self.setMinimumSize(430, 520)
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(20, 18, 20, 18)
-        lay.setSpacing(12)
+        self.setWindowIcon(QIcon(vector("brand", size=40)))
+        self.setMinimumSize(410, 490)
+        layout = box(self, pad=18, gap=12)
         self.connection = StatusPill()
-        lay.addLayout(row(label("UDB", "Brand"), None, self.connection))
-        lay.addWidget(
-            label(
-                "Giao việc trong ChatGPT. Giữ quyền điều khiển tại đây.", "Fine", True
-            )
+        header = brand()
+        header.addWidget(self.connection)
+        layout.addLayout(header)
+        self.connect_button = Button("", "link", owner.toggle_connection)
+        self.settings_button = Button("", "settings", owner.configure)
+        self.live = Button("UDB Live", "live", owner.open_live)
+        layout.addLayout(
+            row(self.connect_button, self.live, None, self.settings_button)
         )
-        self.connect_button = MotionButton("Kết nối", "power")
-        self.connect_button.clicked.connect(owner.toggle_connection)
-        self.settings_button = MotionButton("Cài đặt", "settings")
-        self.settings_button.clicked.connect(owner.configure)
-        live = MotionButton("UDB Live", "activity")
-        live.clicked.connect(owner.open_live)
-        lay.addLayout(row(self.connect_button, self.settings_button, live))
-
-        card = panel()
-        box = QVBoxLayout(card)
-        box.setContentsMargins(16, 14, 16, 14)
-        box.setSpacing(10)
+        panel, controls = card(16, 10)
         self.control_state = StatusPill()
-        box.addLayout(row(label("ĐIỀU KHIỂN", "Eyebrow"), None, self.control_state))
-        self.control_hint = label("", "Fine", True)
-        box.addWidget(self.control_hint)
-        self.pause_button = MotionButton("Tạm dừng Windows", "pause", "danger")
-        self.pause_button.clicked.connect(lambda: owner.pause_desktop_local(True))
-        self.pause_button.setToolTip(
-            "Tạm dừng thao tác Windows. Browser nền vẫn có thể tiếp tục theo quyền đã cấp."
+        self.caption = text("", "Title")
+        controls.addLayout(row(self.caption, None, self.control_state))
+        self.control_hint = text("", "Fine", True)
+        controls.addWidget(self.control_hint)
+        self.pause_button = Button(
+            "", "pause", lambda: owner.pause_desktop_local(True), "Alert"
         )
-        self.resume_button = MotionButton("Tiếp tục Windows", "play")
-        self.resume_button.clicked.connect(lambda: owner.pause_desktop_local(False))
-        box.addLayout(row(self.pause_button, self.resume_button))
-        self.handoff_button = MotionButton("Tôi đăng nhập browser", "browser")
-        self.handoff_button.clicked.connect(self.handoff)
-        self.stop_button = MotionButton("Đóng phiên nền", "power", "danger")
-        self.stop_button.clicked.connect(owner.stop_host_local)
-        self.stop_button.setToolTip(
-            "Tắt cho phép mở phiên nền và đóng browser/ghi chú do UDB mở."
+        self.resume_button = Button(
+            "", "play", lambda: owner.pause_desktop_local(False)
         )
-        box.addLayout(row(self.handoff_button, self.stop_button))
-        lay.addWidget(card)
-
+        controls.addLayout(row(self.pause_button, self.resume_button))
+        self.handoff_button = Button("", "globe", self.handoff)
+        self.stop_button = Button("", "stop", owner.stop_host_local)
+        controls.addLayout(row(self.handoff_button, self.stop_button))
+        layout.addWidget(panel)
         activity_scroll = QScrollArea()
         activity_scroll.setWidgetResizable(True)
         activity_scroll.setHorizontalScrollBarPolicy(
             Qt.ScrollBarPolicy.ScrollBarAlwaysOff
         )
-        activity_scroll.setMinimumHeight(40)
-        activity_body = QWidget()
-        activity_box = QVBoxLayout(activity_body)
-        activity_box.setContentsMargins(0, 0, 8, 0)
-        activity_box.setSpacing(10)
-        self.activity_title = label("Chưa có hoạt động", "H2", True)
-        self.activity_detail = label("", "Muted", True)
+        activity_scroll.setMinimumHeight(38)
+        activity_body, activity_box = card(16, 7)
+        self.activity_title = text("", "Strong", True)
+        self.activity_detail = text("", "Muted", True)
         activity_box.addWidget(self.activity_title)
         activity_box.addWidget(self.activity_detail)
         self.history = QTreeWidget()
-        self.history.setHeaderLabels(["Hoạt động gần đây", "Kết quả"])
         self.history.setRootIsDecorated(False)
         self.history.setTextElideMode(Qt.TextElideMode.ElideRight)
         self.history.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.history.header().setSectionResizeMode(
             1, QHeaderView.ResizeMode.ResizeToContents
         )
-        self.history.setMinimumHeight(105)
-        self.history.setMaximumHeight(170)
+        self.history.setMinimumHeight(100)
         activity_box.addWidget(self.history, 1)
-        self.activity_note = label(
-            "Nhật ký lời gọi công cụ; không phải tiến độ toàn bộ công việc.",
-            "Fine",
-            True,
-        )
+        self.activity_note = text("", "Fine", True)
         activity_box.addWidget(self.activity_note)
-        activity_box.addStretch()
         activity_scroll.setWidget(activity_body)
-        lay.addWidget(activity_scroll, 1)
-        self.visibility_hint = label(
-            "Đóng bảng này để trở về cửa sổ UDB.", "Fine", True
-        )
-        lay.addWidget(self.visibility_hint)
-        self.setup_button = MotionButton("ChatGPT setup", "settings")
-        self.setup_button.setToolTip("Thiết lập kết nối ChatGPT")
-        self.setup_button.clicked.connect(owner.cloud_pair)
-        self.expand_button = MotionButton("Mở UDB đầy đủ", "external")
-        self.expand_button.clicked.connect(lambda: self.show_manager(5))
-        lay.addLayout(row(self.setup_button, self.expand_button))
+        layout.addWidget(activity_scroll, 1)
+        self.visibility_hint = text("", "Fine", True)
+        layout.addWidget(self.visibility_hint)
+        self.setup_button = Button("", "link", owner.cloud_pair, "Link")
+        self.expand_button = Button("", "out", lambda: self.show_manager(5), "Primary")
+        layout.addLayout(row(self.setup_button, None, self.expand_button))
+        self.translate()
         self.sync()
         available = self.screen().availableGeometry()
-        self.resize(min(480, available.width() - 24), min(670, available.height() - 48))
+        self.resize(min(466, available.width() - 24), min(600, available.height() - 48))
+
+    def translate(self):
+        self.setWindowTitle(tr_text("UDB · Quick controls", "UDB · Điều khiển nhanh"))
+        self.caption.setText(tr_text("Quick controls", "Điều khiển nhanh"))
+        self.settings_button.setToolTip(tr_text("Settings", "Cài đặt"))
+        self.settings_button.setAccessibleName(self.settings_button.toolTip())
+        self.pause_button.setText(tr_text("Pause desktop", "Tạm dừng"))
+        self.resume_button.setText(tr_text("Resume", "Tiếp tục"))
+        self.stop_button.setText(tr_text("Stop background", "Tắt phiên nền"))
+        self.setup_button.setText(tr_text("ChatGPT setup", "Thiết lập ChatGPT"))
+        self.expand_button.setText(tr_text("Open UDB", "Mở UDB"))
+        self.history.setHeaderLabels(
+            tr_text(["Recent activity", "Result"], ["Gần đây", "Kết quả"])
+        )
+        self.visibility_hint.setText(
+            tr_text(
+                "Close to return to the system tray.", "Đóng để thu về khay hệ thống."
+            )
+            if self.tray
+            else tr_text("Close to return to UDB.", "Đóng để trở lại UDB.")
+        )
+        self.note = tr_text(
+            "Tool calls on this PC. Jobs may continue in the background.",
+            "Lời gọi trên máy này. Tác vụ có thể tiếp tục chạy nền.",
+        )
+        self.activity_note.setText(self.note)
+        self._history_signature = None
+        if self.tray:
+            self.tray_menu()
+
+    def tray_menu(self):
+        menu = QMenu(self)
+        menu.addAction(tr_text("Quick controls", "Điều khiển nhanh"), self.show_panel)
+        menu.addAction(tr_text("Open UDB", "Mở UDB"), lambda: self.show_manager(5))
+        menu.addSeparator()
+        menu.addAction(
+            tr_text("Pause desktop", "Tạm dừng Windows"),
+            lambda: self.owner.pause_desktop_local(True),
+        )
+        menu.addAction(
+            tr_text("Stop background sessions", "Đóng phiên nền"),
+            self.owner.stop_host_local,
+        )
+        menu.addSeparator()
+        menu.addAction(tr_text("Quit UDB", "Thoát UDB"), self.request_quit)
+        old = self.tray.contextMenu()
+        self.tray.setContextMenu(menu)
+        if old:
+            old.deleteLater()
 
     def install_tray(self):
         if not QSystemTrayIcon.isSystemTrayAvailable():
             return False
         self.tray = QSystemTrayIcon(self.windowIcon(), self)
-        menu = QMenu(self)
-        menu.addAction("Điều khiển nhanh", self.show_panel)
-        menu.addAction("Mở UDB đầy đủ", lambda: self.show_manager(5))
-        menu.addSeparator()
-        menu.addAction("Tạm dừng Windows", lambda: self.owner.pause_desktop_local(True))
-        menu.addAction("Đóng phiên nền", self.owner.stop_host_local)
-        menu.addSeparator()
-        menu.addAction("Thoát UDB", self.request_quit)
-        self.tray.setContextMenu(menu)
+        self.translate()
         self.tray.activated.connect(self.activated)
         self.tray.show()
         self.owner._keep_in_tray = True
         QApplication.instance().setQuitOnLastWindowClosed(False)
-        self.visibility_hint.setText(
-            "Đóng cửa sổ để thu về khay hệ thống. Chọn Thoát UDB trong menu để dừng ứng dụng."
-        )
         self.sync()
         return True
 
@@ -174,6 +177,9 @@ class QuickControls(QDialog):
         self.poll_activity()
 
     def show_manager(self, page):
+        if hasattr(self.owner, "show_manager"):
+            self.owner.show_manager()
+            return
         self.owner.navigate(page)
         self.owner.showNormal()
         self.owner.raise_()
@@ -185,6 +191,19 @@ class QuickControls(QDialog):
 
     def sync(self, status_error=False):
         owner = self.owner
+        if hasattr(owner, "sync_quick"):
+            owner.sync_quick(self)
+        else:
+            self.sync_advanced(owner, status_error)
+        if self.tray:
+            self.tray.setToolTip(
+                "UDB · " + self.control_state.text().removeprefix("●  ")
+            )
+        self.render_activity()
+        if self.isVisible():
+            self.poll_activity()
+
+    def sync_advanced(self, owner, status_error):
         self.connection.set_status(
             owner.status_label.text().removeprefix("●  "),
             "ready"
@@ -225,13 +244,6 @@ class QuickControls(QDialog):
             )
         )
         self.stop_button.setEnabled(owner.host_stop_button.isEnabled())
-        if self.tray:
-            self.tray.setToolTip(
-                "UDB · " + self.control_state.text().removeprefix("●  ")
-            )
-        self.render_activity()
-        if self.isVisible():
-            self.poll_activity()
 
     def poll_activity(self):
         if self.worker is not None or self.owner._closing:
@@ -243,16 +255,17 @@ class QuickControls(QDialog):
             self.worker = None
             self._activity_unavailable = False
             self.events = events
-            self.activity_note.setText(
-                "Nhật ký lời gọi công cụ; không phải tiến độ toàn bộ công việc."
-            )
+            self.activity_note.setText(self.note)
             self.render_activity()
 
         def failed(_message):
             self.worker = None
             self._activity_unavailable = True
             self.activity_note.setText(
-                "Chưa cập nhật được nhật ký. UDB sẽ tự đọc lại; các nút điều khiển vẫn dùng được."
+                tr_text(
+                    "Retrying activity log. Controls are available.",
+                    "Đang thử đọc lại nhật ký. Các nút điều khiển vẫn dùng được.",
+                )
             )
             self.render_activity()
 
@@ -268,6 +281,25 @@ class QuickControls(QDialog):
                 "Chưa xác nhận được hoạt động mới nhất.",
             )
             tone = "paused"
+        if QApplication.instance().property("udb_language") == "en":
+            if getattr(self, "_activity_unavailable", False):
+                title, detail = (
+                    "Activity unavailable",
+                    "Unable to verify recent actions.",
+                )
+            elif self.events:
+                recent = next(
+                    (e for e in self.events if e.get("kind") == "call"), self.events[0]
+                )
+                title = {
+                    "CALLING": "Waiting for a result",
+                    "ERROR": "Check the last call",
+                    "PASS": "Result returned",
+                    "RUNNING": "Background job started",
+                }.get(event_status(recent), "Last activity")
+                detail = event_title(recent)
+            else:
+                title, detail = "No activity yet", "Tool calls will appear here."
         self.activity_title.setText(title)
         theme = current_theme()
         self.activity_title.setStyleSheet(
@@ -281,15 +313,15 @@ class QuickControls(QDialog):
         self.history.clear()
         self.history.setVisible(bool(self.events))
         for event in self.events[:8]:
-            item = QTreeWidgetItem([describe(event), event_status(event)])
-            item.setToolTip(1, event_state(event))
+            item = QTreeWidgetItem([event_title(event), event_status(event)])
+            item.setToolTip(1, tr_text(event_status(event), event_state(event)))
             item.setToolTip(
                 0,
                 "<qt>"
                 + html.escape(
                     time.strftime("%H:%M:%S", time.localtime(event["at"]))
                     + " · "
-                    + describe(event)
+                    + event_title(event)
                 )
                 + "</qt>",
             )
@@ -306,7 +338,10 @@ class QuickControls(QDialog):
             self.owner._quit_requested = False
             self.show_panel()
             self.visibility_hint.setText(
-                "Chưa thể thoát. Chờ thao tác hiện tại hoàn tất rồi chọn Thoát UDB lại."
+                tr_text(
+                    "Wait for the current action to finish and try again.",
+                    "Chưa thể thoát. Chờ thao tác hoàn tất rồi thử lại.",
+                )
             )
             return False
         if self.tray:

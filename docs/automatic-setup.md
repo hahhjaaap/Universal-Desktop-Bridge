@@ -2,9 +2,11 @@
 
 Open UDB from Start or double-click the standalone EXE. Choose **Connect**.
 Use **ChatGPT setup** to resume. The wizard uses English or Vietnamese.
-**Finish** saves the displayed reconnect preference for this pairing. Windows
-sign-in startup is optional and off by default. Turning off Cloud Agent also
-turns off automatic reconnect. Other startup entries are preserved.
+New packaged Windows profiles open the full UDB window at sign-in by default.
+Uncheck **Open UDB when I sign in to Windows** in setup or change it later in
+**Settings → On startup**. Existing profiles and startup entries are preserved.
+**Finish** saves the separate reconnect preference for this pairing.
+Disconnecting also turns off automatic reconnect. No startup option grants access.
 
 The existing attended console alternative is
 

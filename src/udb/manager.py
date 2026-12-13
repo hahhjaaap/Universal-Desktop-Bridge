@@ -956,6 +956,9 @@ class MainWindow(ManagerHostMixin, ManagerRefreshMixin, QMainWindow):
         self.stack.currentWidget().update()
 
     def open_quick_controls(self):
+        if hasattr(self, "workspace"):
+            self.workspace.show_quick()
+            return
         from .manager_quick import QuickControls
 
         if not getattr(self, "quick_controls", None):
@@ -1518,6 +1521,12 @@ class MainWindow(ManagerHostMixin, ManagerRefreshMixin, QMainWindow):
         self._update_window_chrome()
 
     def closeEvent(self, event):
+        if hasattr(self, "workspace"):
+            self.timer.stop()
+            self.hide()
+            self.workspace.refresh()
+            event.ignore()
+            return
         if getattr(self, "_keep_in_tray", False) and not getattr(
             self, "_quit_requested", False
         ):
@@ -1557,20 +1566,62 @@ def make_app():
     return app
 
 
+def _show_existing(lock):
+    """Raise only this profile's Manager window. No secondary command channel."""
+    if os.name != "nt":
+        return False
+    try:
+        import win32con
+        import win32gui
+        import win32process
+
+        ok, pid, *_ = lock.getLockInfo()
+        if not ok:
+            return False
+        found = []
+
+        def visit(hwnd, _):
+            if (
+                win32process.GetWindowThreadProcessId(hwnd)[1] == pid
+                and win32gui.GetWindowText(hwnd) == "UDB · Universal Desktop Bridge"
+            ):
+                found.append(hwnd)
+            return True
+
+        win32gui.EnumWindows(visit, None)
+        if found:
+            hwnd = found[0]
+            win32gui.ShowWindow(
+                hwnd,
+                win32con.SW_RESTORE if win32gui.IsIconic(hwnd) else win32con.SW_SHOW,
+            )
+            win32gui.BringWindowToTop(hwnd)
+            return True
+    except Exception:
+        pass
+    return False
+
+
 def run(home: Path, start_cloud=False, screenshot=None):
     if os.name == "nt":
         import ctypes
 
         ctypes.windll.kernel32.FreeConsole()
     app = make_app()
+    from . import autostart
+    from .bridge_style import language
     from .core import Agent
+    from .workspace_window import Workspace
 
+    fresh = autostart.fresh_profile(home)
     agent = Agent(home)
     lock = QLockFile(str(agent.state / "manager.lock"))
     lock.setStaleLockTime(30000)
     if not lock.tryLock(50):
         from .headless import manager_status
 
+        if not screenshot and _show_existing(lock):
+            return
         headless = manager_status(agent.state)["mode"] == "headless"
         if headless and not screenshot:
             from .setup_gui import SetupDialog
@@ -1586,42 +1637,44 @@ def run(home: Path, start_cloud=False, screenshot=None):
     controller = DesktopController(home)
     settings = controller.settings()
     app.setProperty("motion", settings.get("motion", True))
+    app.setProperty("udb_language", language(settings))
     apply_theme(app, settings.get("theme", "system"))
     controller.start_host()
-    window = MainWindow(home, controller)
-    # The full manager remains the fallback when a tray cannot be reached.
-    # Screenshots retain the full-page capture contract.
+    window = Workspace(controller)
     from .manager_quick import QuickControls
 
     window.quick_controls = QuickControls(window)
-    if not screenshot and window.quick_controls.install_tray():
-        window.quick_controls.show_panel()
-    else:
-        window.show()
+    if not screenshot:
+        window.quick_controls.install_tray()
+    window.show()
     if start_cloud:
         QTimer.singleShot(350, window.toggle_connection)
     elif not screenshot:
-        from .config import effective
         from .setup_gui import startup_action
 
         try:
             action = startup_action(home)
         except Exception:
             action = "resume"
+        if (
+            fresh
+            and action == "welcome"
+            and getattr(sys, "frozen", False)
+            and os.name == "nt"
+        ):
+            try:
+                autostart.enable_new_gui(window.settings)
+            except Exception:
+                window.warn(
+                    "Check Windows startup in Settings. Kiểm tra khởi động Windows trong Cài đặt."
+                )
         if action == "reconnect":
-
-            def reconnect():
-                try:
-                    controller.start_cloud(
-                        safe_settings=effective(home), reconnect=True
-                    )
-                except Exception:
-                    raise ValueError(
-                        "Check the saved device credential in Setup. Kiểm tra thông tin thiết bị trong Thiết lập."
-                    ) from None
-
-            window.run_background(reconnect)
-        elif action:
+            window.run_background(
+                lambda: controller.start_cloud(
+                    safe_settings=window.settings, reconnect=True
+                )
+            )
+        elif action == "resume" or (action == "welcome" and fresh):
             QTimer.singleShot(0, window.cloud_pair)
     if screenshot:
         dest = Path(screenshot)
@@ -1632,10 +1685,12 @@ def run(home: Path, start_cloud=False, screenshot=None):
             app.quit()
 
         QTimer.singleShot(7000 if start_cloud else 550, capture)
-    code = app.exec()
-    controller.close()
-    lock.unlock()
-    return code
+    try:
+        return app.exec()
+    finally:
+        if not controller.closed.is_set():
+            controller.close()
+        lock.unlock()
 
 
 def self_test(preview_dir=None):

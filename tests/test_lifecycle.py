@@ -526,3 +526,41 @@ def test_agent_refusal_reports_setup_needed_without_retry(controller):
     result = controller.status()
     assert result["cloud_start_refused"]
     assert not result["cloud_running"]
+
+
+def test_new_windows_gui_defaults_and_opt_out(tmp_path, monkeypatch):
+    settings = Settings(tmp_path / "home", tmp_path / "work")
+    registry = Registry()
+    monkeypatch.setattr(autostart, "startup_command", lambda _: "test helper")
+    monkeypatch.setattr(autostart, "installation", lambda: None)
+    assert autostart.fresh_profile(settings.home)
+    autostart.enable_new_gui(settings, registry)
+    helper = autostart.script_path(settings)
+    text = helper.read_text(encoding="utf-8-sig")
+    assert "'gui'" in text and "'--disable-terminal'" in text
+    assert "cloud-agent" not in text and "--detach" not in text
+    assert autostart.status(settings, registry)["gui_enabled"]
+    ctl = DesktopController(settings.home, monitor=False)
+    ctl.close()
+    autostart.set_gui_startup(settings, False, registry)
+    assert not registry.values and not helper.exists()
+    assert not autostart.fresh_profile(settings.home)
+
+
+def test_startup_preserves_existing_user_entries_and_helpers(tmp_path, monkeypatch):
+    settings = Settings(tmp_path / "home", tmp_path / "work")
+    registry = Registry()
+    monkeypatch.setattr(autostart, "startup_command", lambda _: "test helper")
+    monkeypatch.setattr(autostart, "installation", lambda: None)
+    name = autostart.identity(settings.home)
+    registry.values[name] = ("custom command", registry.REG_SZ)
+    autostart.enable_new_gui(settings, registry)
+    assert registry.values[name][0] == "custom command"
+    with pytest.raises(CommandError, match="preserved"):
+        autostart.set_gui_startup(settings, False, registry)
+    registry.values.clear()
+    autostart.write_script(settings)
+    before = autostart.script_path(settings).read_bytes()
+    autostart.enable_new_gui(settings, registry)
+    assert not registry.values
+    assert autostart.script_path(settings).read_bytes() == before

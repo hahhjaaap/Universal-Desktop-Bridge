@@ -139,10 +139,12 @@ def manager_running(home: Path, exe: Path, image=process_image) -> bool:
 
         # Windows virtual environments can redirect to the base interpreter.
         # An interpreter image alone never identifies an owned manager.
-        interpreters = {
-            normalized(sys.executable),
-            normalized(getattr(sys, "_base_executable", sys.executable)),
-        }
+        base = getattr(sys, "_base_executable", sys.executable)
+        interpreters = {normalized(sys.executable), normalized(base)}
+        # uv can put a version junction in the venv's base path. Windows
+        # reports the final image path. Resolve only our own interpreter.
+        if not getattr(sys, "frozen", False) and normalized(actual) not in interpreters:
+            interpreters.add(normalized(os.path.realpath(base)))
         if normalized(actual) in interpreters:
             return headless_state(home) is not None
         if normalized(actual) == normalized(exe):

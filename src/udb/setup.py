@@ -386,7 +386,7 @@ def _connect(
         # again. Revalidate the token, Fleet membership and transport first.
         resume_options = (
             prompt is None
-            and state["phase"] == "permissions"
+            and state.get("phase") == "permissions"
             and connection_options(settings.home, pairing).get("fleet") is fleet
         )
         safe = replace(settings, enable_terminal=False)

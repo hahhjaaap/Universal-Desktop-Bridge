@@ -519,3 +519,10 @@ def test_gui_logon_can_be_rolled_back_without_replacing_existing_startup(
     with pytest.raises(CommandError):
         autostart.set_gui_startup(settings, True, registry)
     assert autostart.script_path(settings).read_bytes() == previous
+
+
+def test_agent_refusal_reports_setup_needed_without_retry(controller):
+    controller.children["cloud"] = SimpleNamespace(poll=lambda: 2)
+    result = controller.status()
+    assert result["cloud_start_refused"]
+    assert not result["cloud_running"]

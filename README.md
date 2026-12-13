@@ -6,7 +6,7 @@
 
 **Tiếng Việt:** UDB kết nối trợ lý AI với máy tính Windows theo quyền do chủ máy cấp. Hỗ trợ thao tác tệp, terminal, ứng dụng, trình duyệt riêng biệt và rà soát hóa đơn Excel. **Không tự cấp quyền, không tự kê khai thuế, không tự sửa dữ liệu kế toán gốc.**
 
-> **UDB 0.12.0 (2026-11-11):** Cloudflare is the remote MCP transport for paired Windows devices, and UDB Live adds terminal and read-only GUI activity views (`udb live`, `udb live --gui`). The public MCP connection no longer supports local stdio or OpenAI Tunnel; pair with `udb setup`. `udb mcp-config` remains the per-device endpoint for compatibility. When account Fleet is enabled, `udb setup` shows the shared `/v1/account/mcp` URL to add once for all linked devices. Historical compatibility readers may still exist internally for older installations. Check [GitHub Releases](https://github.com/hahhjaaap/Universal-Desktop-Bridge/releases), [release notes](docs/release-notes.md), and your installed `udb --version` separately. Worker deployment, Access/OAuth, device grants, and ChatGPT catalog discovery are still configured and verified separately.
+> **UDB 0.12.0 (2026-11-11):** Cloudflare is the remote MCP transport for paired Windows devices, and UDB Live adds terminal and read-only GUI activity views (`udb live`, `udb live --gui`). The public MCP connection no longer supports local stdio or OpenAI Tunnel; pair through the setup wizard or `udb setup`. When account Fleet is enabled, `udb setup` shows the shared `/v1/account/mcp` URL to add once for all linked devices. Historical compatibility readers may still exist internally for older installations. Check [GitHub Releases](https://github.com/hahhjaaap/Universal-Desktop-Bridge/releases), [release notes](docs/release-notes.md), and your installed `udb --version` separately. Worker deployment, Access/OAuth, device grants, and ChatGPT catalog discovery are still configured and verified separately.
 
 The owner reviews release acceptance and starts publication on protected `main`. See [release verification](docs/release-security.md).
 
@@ -88,24 +88,22 @@ extracting a portable ZIP. The managed installer creates/updates a UDB-owned
 shortcut on successful install/rollback (opt out with `-NoStartMenu`). For
 an existing portable EXE, open an attended PowerShell terminal in the
 extracted UDB folder and run `.\tools\create_start_shortcut.ps1 -Exe .\udb.exe`
-from the bundled portable helper (or use it from a trusted source checkout). The shortcut opens the UDB GUI; it never grants access or
-starts an online session by itself. Windows Search indexing may take time.
+from the bundled portable helper. The shortcut opens UDB. Reconnect uses the saved
+preference for that device. Windows Search indexing may take time.
 
 ## Quick start
 
-On Windows, the current source starts the setup flow with one command:
+In this candidate, open **UDB** from Start or double-click the extracted EXE.
+Choose **Connect**, check the approval code on this PC and approve in your browser.
+Use your existing UDB connection in ChatGPT. For a first connection, use **Copy MCP
+address**, add the custom MCP server in ChatGPT Plugins and approve OAuth.
+Follow the wizard to verify this PC and choose reconnect or Windows sign-in startup.
+**Windows permissions** are optional and separately revocable.
 
-```powershell
-udb setup
-```
-
-It resumes saved progress, preserves existing credentials and offers startup at
-Windows sign-in once. Browser owner approval and ChatGPT OAuth remain explicit
-human decisions. The published installer and deployed relay must be upgraded
-and provisioned separately before this new flow is available. See
-[automatic setup, deployment gates and recovery](docs/automatic-setup.md).
-Use `udb gui` for on-device permission approvals.
-`udb mcp-config` prints the paired **per-device** HTTPS endpoint for compatibility and diagnostics. In Fleet mode, use the shared account URL printed by `udb setup` instead of adding a separate plugin for each device. An unpaired profile prints an empty server list.
+Open **ChatGPT setup** to resume. The attended `udb setup` command is also supported.
+Once Fleet membership is verified, `udb mcp-config` returns the shared
+`/v1/account/mcp` URL. Legacy pairings retain their device URL and an unpaired
+profile returns an empty server list. See [setup and recovery](docs/automatic-setup.md).
 
 ## Windows x64: install and start
 

@@ -474,6 +474,9 @@ class DesktopController:
     def status(self):
         from .sandbox import available
 
+        with self.lock:
+            cloud = self.children.get("cloud")
+            cloud_refused = cloud is not None and cloud.poll() == 2
         return {
             "tunnel_running": self.alive("tunnel"),
             "ready": self.ready,
@@ -487,6 +490,7 @@ class DesktopController:
             "last_recovery": self._last_recovery,
             "local_running": self.alive("mcp"),
             "cloud_running": self.alive("cloud"),
+            "cloud_start_refused": cloud_refused,
             "sandbox": available(),
         }
 

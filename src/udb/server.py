@@ -69,7 +69,7 @@ def token_for(agent):
     return value
 
 
-def make_server(agent: Agent):
+def make_server(agent: Agent, *, disconnected=None):
     # Desktop observations live with this MCP backend. File/command jobs keep
     # using the single owner worker; no grant or privilege boundary changes.
     live_desktop = None
@@ -99,7 +99,7 @@ def make_server(agent: Agent):
     register_guest_tools(mcp, agent, read, propose)
     register_host_tools(mcp, agent, read, propose)
 
-    def computer_call(mode, arguments=None):
+    def computer_call(mode, arguments=None, *, cancelled=None):
         nonlocal live_desktop, live_desktop_grant
         from .host_client import command
 
@@ -123,22 +123,40 @@ def make_server(agent: Agent):
                 else:
                     require_capacity(resource, 128)
                 if live_desktop is None or grant != live_desktop_grant:
-                    live_desktop_grant = grant
+                    if live_desktop is not None:
+                        live_desktop.close()
                     live_desktop = Desktop(
                         guard=lambda expected=grant: require(agent) == expected,
                         control=InputControl(agent),
                     )
+                    live_desktop_grant = grant
                 call_args = dict(arguments or {})
                 if call_args.get("action") == "fastpath":
                     from .desktop_fastpath_receipts import run_once
+                    from .desktop_timeline import is_timeline
 
                     request_id = call_args.pop("request_id", "")
+                    timed = is_timeline(call_args.get("steps"))
+
+                    def dispatch():
+                        if not timed:
+                            return live_desktop.dispatch(**call_args)
+                        live_desktop.cancelled = lambda: bool(
+                            (cancelled and cancelled.is_set())
+                            or (disconnected and disconnected.is_set())
+                        )
+                        try:
+                            return live_desktop.dispatch(**call_args)
+                        finally:
+                            del live_desktop.cancelled
+
                     return run_once(
                         agent.state,
                         grant,
                         request_id,
                         call_args.get("steps"),
-                        lambda: live_desktop.dispatch(**call_args),
+                        dispatch,
+                        target=call_args.get("window_id", "") if timed else None,
                     )
                 return live_desktop.dispatch(**call_args)
         return command(agent, "computer", mode=mode, arguments=arguments or {})
@@ -267,7 +285,16 @@ def serve(home):
     import anyio
     from mcp.server.stdio import stdio_server
 
-    mcp = make_server(Agent(Path(home)))
+    disconnected = threading.Event()
+    mcp = make_server(Agent(Path(home)), disconnected=disconnected)
+
+    async def watch_stdin(stream):
+        try:
+            async for line in stream:
+                yield line
+        finally:
+            # Signal before the SDK waits for active tool handlers to drain.
+            disconnected.set()
 
     async def run_stdio():
         with (
@@ -279,7 +306,7 @@ def serve(home):
             ) as output_file,
         ):
             async with stdio_server(
-                stdin=anyio.wrap_file(input_file),
+                stdin=watch_stdin(anyio.wrap_file(input_file)),
                 stdout=anyio.wrap_file(output_file),
             ) as (reader, writer):
                 await mcp._lowlevel_server.run(

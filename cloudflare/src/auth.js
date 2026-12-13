@@ -68,6 +68,28 @@ export async function readJson(request) {
   return body;
 }
 
+export const validRpcId = id =>
+  (typeof id === "string" && id.length > 0 && id.length <= 256) || Number.isSafeInteger(id);
+
+export function validCancellation(rpc) {
+  return Boolean(rpc && rpc.jsonrpc === "2.0" &&
+    rpc.method === "notifications/cancelled" && !Object.hasOwn(rpc, "id") &&
+    rpc.params && typeof rpc.params === "object" && !Array.isArray(rpc.params) &&
+    validRpcId(rpc.params.requestId) &&
+    (rpc.params.reason === undefined ||
+      (typeof rpc.params.reason === "string" && rpc.params.reason.length <= 1024)));
+}
+
+const timedActions = new Set(["key_down", "key_up", "key_hold", "mouse_down",
+  "mouse_up", "mouse_hold", "mouse_move_relative", "wait", "observe"]);
+
+export function isTimedRpc(rpc) {
+  const args = rpc?.params?.arguments;
+  return rpc?.method === "tools/call" && rpc.params?.name === "computer_desktop" &&
+    args?.action === "fastpath" && Array.isArray(args.steps) &&
+    args.steps.some(step => step && timedActions.has(step.action));
+}
+
 export function validRpc(rpc) {
   if (!rpc || typeof rpc !== "object" || Array.isArray(rpc)) return false;
   if (rpc.jsonrpc !== "2.0" || !["initialize", "ping", "tools/list", "tools/call"].includes(rpc.method))

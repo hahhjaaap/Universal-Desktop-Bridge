@@ -33,53 +33,86 @@ pub fn encode_bgrx_png<'py>(
     height: usize,
     limit: usize,
 ) -> PyResult<Option<Bound<'py, PyBytes>>> {
-    if !(1..=1920).contains(&width) || !(1..=1440).contains(&height) {
-        return Err(PyValueError::new_err(
-            "Invalid bounded screenshot dimensions",
-        ));
+    FrameEncoder::default().encode(py, src, width, height, limit)
+}
+
+/// One pair of bounded scratch buffers per persistent capture surface.
+/// A mutable PyO3 borrow prevents concurrent reuse while the GIL is released.
+#[pyclass(module = "udb._native")]
+#[derive(Default)]
+pub struct FrameEncoder {
+    bgrx: Vec<u8>,
+    stripe: Vec<u8>,
+}
+
+#[pymethods]
+impl FrameEncoder {
+    #[new]
+    fn new() -> Self {
+        Self::default()
     }
-    let stride = width * 4;
-    if src.len()? != stride * height {
-        return Err(PyValueError::new_err("Mismatched BGRX buffer length"));
-    }
-    let row_len = width * 3 + 1;
-    let rows = height.min(STRIPE_BYTES / row_len);
-    let mut bgrx = vec![0; rows * stride];
-    let mut stripe = vec![0; rows * row_len];
-    let mut encoder = ZlibEncoder::new(header(width, height), Compression::new(3));
-    for y in (0..height).step_by(rows) {
-        let bottom = (y + rows).min(height);
-        // Snapshot only the next stripe. A ctypes or bytearray exporter can be
-        // mutable, so no Python-owned pixels are borrowed while the GIL is released.
-        let span = PySlice::new(py, (y * stride) as isize, (bottom * stride) as isize, 1);
-        let block = &mut bgrx[..(bottom - y) * stride];
-        PyBuffer::<u8>::get(&src.get_item(span)?)?.copy_to_slice(py, block)?;
-        py.detach(|| {
-            for (src, row) in block
-                .chunks_exact(stride)
-                .zip(stripe.chunks_exact_mut(row_len))
-            {
-                // Zero filter, RGB channels only. The X byte is unspecified.
-                let (pixels, _) = src.as_chunks::<4>();
-                let (bytes, _) = row[1..].as_chunks_mut::<3>();
-                for (&[b, g, r, _], rgb) in pixels.iter().zip(bytes) {
-                    *rgb = [r, g, b];
+
+    fn encode<'py>(
+        &mut self,
+        py: Python<'py>,
+        src: &Bound<'py, PyMemoryView>,
+        width: usize,
+        height: usize,
+        limit: usize,
+    ) -> PyResult<Option<Bound<'py, PyBytes>>> {
+        if !(1..=1920).contains(&width) || !(1..=1440).contains(&height) {
+            return Err(PyValueError::new_err(
+                "Invalid bounded screenshot dimensions",
+            ));
+        }
+        let stride = width * 4;
+        if src.len()? != stride * height {
+            return Err(PyValueError::new_err("Mismatched BGRX buffer length"));
+        }
+        let row_len = width * 3 + 1;
+        let rows = height.min(STRIPE_BYTES / row_len);
+        let Self { bgrx, stripe } = self;
+        bgrx.resize(rows * stride, 0);
+        stripe.resize(rows * row_len, 0);
+        // A resize can move a former RGB byte into the PNG filter column.
+        for row in stripe.chunks_exact_mut(row_len) {
+            row[0] = 0;
+        }
+        let mut encoder = ZlibEncoder::new(header(width, height), Compression::new(3));
+        for y in (0..height).step_by(rows) {
+            let bottom = (y + rows).min(height);
+            // Snapshot only the next stripe. A ctypes or bytearray exporter can be
+            // mutable, so no Python-owned pixels are borrowed while the GIL is released.
+            let span = PySlice::new(py, (y * stride) as isize, (bottom * stride) as isize, 1);
+            let block = &mut bgrx[..(bottom - y) * stride];
+            PyBuffer::<u8>::get(&src.get_item(span)?)?.copy_to_slice(py, block)?;
+            py.detach(|| {
+                for (src, row) in block
+                    .chunks_exact(stride)
+                    .zip(stripe.chunks_exact_mut(row_len))
+                {
+                    // Zero filter, RGB channels only. The X byte is unspecified.
+                    let (pixels, _) = src.as_chunks::<4>();
+                    let (bytes, _) = row[1..].as_chunks_mut::<3>();
+                    for (&[b, g, r, _], rgb) in pixels.iter().zip(bytes) {
+                        *rgb = [r, g, b];
+                    }
                 }
+                encoder.write_all(&stripe[..(bottom - y) * row_len])
+            })?;
+            if limit != 0 && encoder.total_out() as usize + PNG_OVERHEAD > limit {
+                return Ok(None);
             }
-            encoder.write_all(&stripe[..(bottom - y) * row_len])
-        })?;
-        if limit != 0 && encoder.total_out() as usize + PNG_OVERHEAD > limit {
+        }
+        let mut png = py.detach(|| encoder.finish())?;
+        let compressed = png.len() - IDAT_PAYLOAD;
+        if limit != 0 && compressed + PNG_OVERHEAD > limit {
             return Ok(None);
         }
+        png[IDAT_LENGTH..IDAT_TAG].copy_from_slice(&(compressed as u32).to_be_bytes());
+        let crc = crc32fast::hash(&png[IDAT_TAG..]);
+        png.extend_from_slice(&crc.to_be_bytes());
+        png.extend_from_slice(b"\0\0\0\0IEND\xaeB\x60\x82");
+        Ok(Some(PyBytes::new(py, &png)))
     }
-    let mut png = py.detach(|| encoder.finish())?;
-    let compressed = png.len() - IDAT_PAYLOAD;
-    if limit != 0 && compressed + PNG_OVERHEAD > limit {
-        return Ok(None);
-    }
-    png[IDAT_LENGTH..IDAT_TAG].copy_from_slice(&(compressed as u32).to_be_bytes());
-    let crc = crc32fast::hash(&png[IDAT_TAG..]);
-    png.extend_from_slice(&crc.to_be_bytes());
-    png.extend_from_slice(b"\0\0\0\0IEND\xaeB\x60\x82");
-    Ok(Some(PyBytes::new(py, &png)))
 }

@@ -18,6 +18,7 @@ ALLOWED_STAGING_KEYS = {
     "name",
     "main",
     "compatibility_date",
+    "compatibility_flags",
     "workers_dev",
     "durable_objects",
     "migrations",
@@ -43,6 +44,7 @@ def check_config(staging_path: Path, primary_path: Path) -> dict:
         or primary.get("name") != EXPECTED_STAGING_NAME
         or staging.get("workers_dev") is not True
         or staging.get("main") != "src/index.js"
+        or staging.get("compatibility_flags") != ["enable_request_signal"]
         or primary != staging
     ):
         raise ValueError("Unsafe staging deployment configuration")

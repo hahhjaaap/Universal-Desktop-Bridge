@@ -33,6 +33,7 @@ fn frame_digest(py: Python<'_>, prefix: &[u8], png_base64: &str) -> String {
 
 #[pymodule]
 fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_class::<capture::FrameEncoder>()?;
     m.add("INPUT_SIZE", input::INPUT_SIZE)?;
     m.add_function(wrap_pyfunction!(search::source_hits, m)?)?;
     m.add_function(wrap_pyfunction!(wire::json_line, m)?)?;
@@ -40,6 +41,7 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(capture::encode_bgrx_png, m)?)?;
     m.add_function(wrap_pyfunction!(input::unicode_events, m)?)?;
     m.add_function(wrap_pyfunction!(input::mouse_events, m)?)?;
+    m.add_function(wrap_pyfunction!(input::run_timeline, m)?)?;
     m.add_function(wrap_pyfunction!(base64_text, m)?)?;
     m.add_function(wrap_pyfunction!(frame_digest, m)?)?;
     Ok(())

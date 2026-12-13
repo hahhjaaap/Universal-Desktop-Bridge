@@ -32,6 +32,8 @@ def test_repo_default_and_explicit_config_target_one_staging_gateway():
         {"migrations": []},
         {"main": "src/other-worker.js"},
         {"compatibility_date": "2025-01-01"},
+        {"compatibility_flags": ["nodejs_compat"]},
+        {"compatibility_flags": []},
     ],
 )
 def test_unsafe_staging_changes_are_rejected(tmp_path, edit):

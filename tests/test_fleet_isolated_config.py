@@ -27,6 +27,8 @@ def test_isolated_fleet_staging_has_its_own_script_namespace():
         {"workers_dev": False},
         {"vars": {"UDB_ENABLE_ACCOUNT_FLEET": "true"}},
         {"routes": ["*/*"]},
+        {"compatibility_flags": ["enable_request_signal", "nodejs_compat"]},
+        {"compatibility_flags": []},
         {
             "durable_objects": {
                 "bindings": [

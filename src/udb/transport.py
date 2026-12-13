@@ -7,6 +7,7 @@ import json
 import queue
 import subprocess
 import threading
+from concurrent.futures import CancelledError
 from typing import Any
 
 from ._accelerate import json_line
@@ -156,6 +157,8 @@ class StdioChild:
         method: str,
         params: dict[str, Any] | None = None,
         timeout: float = MAX_WAIT,
+        *,
+        on_sent=None,
     ) -> dict[str, Any]:
         ident = next(self.seq)
         waiter: queue.SimpleQueue = queue.SimpleQueue()
@@ -170,18 +173,39 @@ class StdioChild:
                     "params": params or {},
                 }
             )
+            if on_sent:
+                on_sent(self, ident)
             try:
                 result = waiter.get(timeout=timeout)
             except queue.Empty:
                 raise TimeoutError(
                     f"{self.name} MCP response timed out; outcome unknown"
                 ) from None
+            if isinstance(result, CancelledError):
+                raise result
             if result is None:
                 raise RuntimeError(f"{self.name} MCP backend disconnected")
             return result
         finally:
             with self.lock:
                 self.waiters.pop(ident, None)
+
+    def cancel_request(self, ident: int) -> None:
+        # MCP may suppress the reply to a cancelled request. Retire only that
+        # waiter now, so a lost reply cannot occupy an RPC slot for MAX_WAIT.
+        with self.lock:
+            waiter = self.waiters.pop(ident, None)
+        if waiter is not None:
+            try:
+                self.notification(
+                    {
+                        "jsonrpc": "2.0",
+                        "method": "notifications/cancelled",
+                        "params": {"requestId": ident},
+                    }
+                )
+            finally:
+                waiter.put(CancelledError())
 
     def notification(self, message: dict[str, Any]) -> None:
         try:

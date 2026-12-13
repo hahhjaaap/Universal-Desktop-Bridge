@@ -19,10 +19,9 @@ from typing import NamedTuple
 
 from . import _accelerate
 from . import hyperspeed_perf as perf
-from .computer_capture import _encode_bgrx_png
 from .computer_capture import encode_bgrx_png as encode_bgrx_png
 from .core import PolicyError
-from .desktop_guest import BitmapHeader, InputEvent, KeyInput, MouseInput
+from .desktop_guest import InputEvent, KeyInput, MouseInput
 from .windows_actions import DESKTOP_ACTIONS, UIA_ACTIONS
 
 _UIA_HELPER = Path(__file__).with_name("computer_uia.ps1")
@@ -86,6 +85,9 @@ class Desktop:
         self.dwm.DwmGetWindowAttribute.restype = ctypes.c_long
 
     def close(self):
+        for surface in getattr(self, "_surfaces", {}).values():
+            surface.close()
+        self._surfaces = {}
         worker = getattr(self, "_uia_worker", None)
         if worker is not None:
             self._uia_worker = None
@@ -106,6 +108,9 @@ class Desktop:
     def interactive(self):
         if self.guard is not None and not self.guard():
             raise PolicyError("Computer access was revoked")
+        self._check_input_desktop()
+
+    def _check_input_desktop(self):
         handle = self.u.OpenInputDesktop(0, False, 1)
         if not handle:
             raise PolicyError("Interactive desktop is unavailable or locked")
@@ -896,6 +901,12 @@ class Desktop:
             self.interactive()
             return self.display_capture(display_index, region)
         if action in ("batch", "fastpath"):
+            from .desktop_timeline import execute, is_timeline
+
+            if action == "fastpath" and is_timeline(steps):
+                return execute(
+                    self, window_id, steps, getattr(self, "cancelled", lambda: False)
+                )
             return self.batch(window_id, steps, fastpath=action == "fastpath")
         if action == "open_chrome_tab":
             return self.open_chrome_tab(text)
@@ -1705,7 +1716,7 @@ class Desktop:
             raise PolicyError("Unknown display index; call displays first")
         return self.capture(displays[index]["bounds"])
 
-    def screenshot(self, hwnd, window_id=""):
+    def screenshot(self, hwnd, window_id="", *, max_width=1920):
         # Capture only visible pixels and bind them to this observed window.
         def identity():
             return (
@@ -1716,10 +1727,11 @@ class Desktop:
 
         before = identity()
         box = self.visible_window_box(hwnd)
-        result = perf.timed_call("desktop.capture", "observation", self.capture, box)
+        args = (box,) if max_width == 1920 else (box, max_width)
+        result = perf.timed_call("desktop.capture", "observation", self.capture, *args)
         if self.visible_window_box(hwnd) != box or before != identity():
             raise PolicyError("Window changed during capture; screenshot discarded")
-        if window_id:
+        if window_id and max_width == 1920:
             prefix = json.dumps([box, before], ensure_ascii=True).encode("ascii")
             digest = _accelerate.frame_digest(prefix, result["png_base64"])
             result["frame_id"] = f"{window_id}.{digest}"
@@ -1811,15 +1823,16 @@ class Desktop:
             )
         return box
 
-    def capture(self, box):
+    def capture(self, box, max_width=1920):
         left, top, right, bottom = box
         capture_width, capture_height = right - left, bottom - top
         if not 1 <= capture_width <= 16384 or not 1 <= capture_height <= 16384:
             raise PolicyError("Target window bounds exceed the capture limit")
-        png, width, height = self._capture_png(box, 1920, 1440)
+        png, width, height = self._capture_png(box, max_width, max_width * 3 // 4)
         if png is None or len(png) > _MAX_SCREENSHOT_PNG:
             # Even incompressible 512 × 384 RGB fits the relay budget.
-            png, width, height = self._capture_png(box, 512, 384)
+            fallback = min(max_width, 512)
+            png, width, height = self._capture_png(box, fallback, fallback * 3 // 4)
         return dict(
             png_base64=_accelerate.base64_text(png),
             bounds=[left, top, right, bottom],
@@ -1830,99 +1843,28 @@ class Desktop:
             source="visible_screen_region",
         )
 
-    @staticmethod
-    def _capture_png(box, max_width, max_height):
-        import win32con
+    def _capture_png(self, box, max_width, max_height):
         import win32gui
-        import win32ui
+
+        from .desktop_surface import CaptureSurface
 
         left, top, right, bottom = box
         capture_width, capture_height = right - left, bottom - top
         scale = min(1, max_width / capture_width, max_height / capture_height)
         width = max(1, round(capture_width * scale))
         height = max(1, round(capture_height * scale))
-        hdc = win32gui.GetDC(None)
-        src = win32ui.CreateDCFromHandle(hdc)
-        dest = src.CreateCompatibleDC()
-        bitmap = win32ui.CreateBitmap()
-        previous = None
+        if not hasattr(self, "_surfaces"):
+            self._surfaces = {}
+        # Retain at most one primary surface and one relay-size fallback.
+        slot = max_width == 512
+        source = win32gui.GetDC(None)
         try:
-            bitmap.CreateCompatibleBitmap(src, width, height)
-            previous = dest.SelectObject(bitmap)
-            g = ctypes.WinDLL("gdi32", use_last_error=True)
-            g.StretchBlt.argtypes = [
-                w.HDC,
-                ctypes.c_int,
-                ctypes.c_int,
-                ctypes.c_int,
-                ctypes.c_int,
-                w.HDC,
-                ctypes.c_int,
-                ctypes.c_int,
-                ctypes.c_int,
-                ctypes.c_int,
-                w.DWORD,
-            ]
-            if not g.StretchBlt(
-                dest.GetSafeHdc(),
-                0,
-                0,
-                width,
-                height,
-                src.GetSafeHdc(),
-                left,
-                top,
-                capture_width,
-                capture_height,
-                win32con.SRCCOPY | 0x40000000,
-            ):
-                raise PolicyError("Windows refused the screen capture")
-            dest.SelectObject(previous)
-            previous = None
-            header = BitmapHeader(
-                ctypes.sizeof(BitmapHeader),
-                width,
-                -height,
-                1,
-                32,
-                0,
-                width * height * 4,
-                0,
-                0,
-                0,
-                0,
-            )
-            buffer = ctypes.create_string_buffer(width * height * 4)
-            g.GetDIBits.argtypes = [
-                w.HDC,
-                w.HBITMAP,
-                w.UINT,
-                w.UINT,
-                ctypes.c_void_p,
-                ctypes.c_void_p,
-                w.UINT,
-            ]
-            if (
-                g.GetDIBits(
-                    src.GetSafeHdc(),
-                    bitmap.GetHandle(),
-                    0,
-                    height,
-                    buffer,
-                    ctypes.byref(header),
-                    0,
-                )
-                != height
-            ):
-                raise PolicyError("Windows refused bitmap readback")
-            # Encode directly from the owned DIB buffer into bounded PNG
-            # scanlines; no full-size buffer.raw or separate RGB image copy.
-            png = _encode_bgrx_png(buffer, width, height, _MAX_SCREENSHOT_PNG)
-            return png, width, height
+            surface = self._surfaces.get(slot)
+            if surface is None or surface.size != (width, height):
+                if surface:
+                    self._surfaces.pop(slot).close()
+                surface = CaptureSurface(source, width, height)
+                self._surfaces[slot] = surface
+            return surface.read(source, box, _MAX_SCREENSHOT_PNG), width, height
         finally:
-            if previous is not None:
-                dest.SelectObject(previous)
-            win32gui.DeleteObject(bitmap.GetHandle())
-            dest.DeleteDC()
-            src.DeleteDC()
-            win32gui.ReleaseDC(None, hdc)
+            win32gui.ReleaseDC(None, source)

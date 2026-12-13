@@ -117,7 +117,7 @@ def public_catalog(
             else:
                 primary.pop("annotations", None)
             primary["description"] = (
-                "Owner-enabled Windows jobs: action=start takes program, arguments (list), absolute cwd and timeout_seconds=1..3600; returns job_id. list/read/stop operate only UDB-started jobs. read uses job_id and byte offset, <=64 KiB output; stop remains available after revocation. Current-user execution is unsandboxed; never elevates, grants permissions or replays commands. Max 10 shared jobs; 4 GiB/job and 4 MiB output. For interactive project terminals use terminal_* tools."
+                "Owner-enabled Windows jobs: action=start takes program, arguments (list), absolute cwd and timeout_seconds=1..3600; returns job_id. list/read/stop operate only UDB-started jobs. read uses job_id and byte offset, <=64 KiB output; stop remains available after revocation. Current-user execution is unsandboxed; never elevates, grants permissions or replays commands. Max 10 shared jobs; 4 GiB/job and 4 MiB output. Compact: program=udb:compact, arguments=[PowerShell script]; bundled helpers Report, Udb-Info, Udb-Sha, Udb-Json, Set-UdbJson(path,value,expected SHA256 or NEW), Get-UdbDownload(url,path,sha256,bytes). Same owner Job; no new privilege or persistent session. For interactive project terminals use terminal_* tools."
             )
         else:
             schema["properties"]["action"] = {

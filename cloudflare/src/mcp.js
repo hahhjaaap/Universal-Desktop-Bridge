@@ -1,6 +1,6 @@
 // Opt-in stateless Streamable HTTP MCP resource. No admin or device secrets
 // are accepted as user authentication; only explicit read-only grants are exposed.
-import { readJson, validRpc } from "./auth.js";
+import { readJson, validRpc, validCancellation, isTimedRpc, digest } from "./auth.js";
 import { AuthError, authorize, oauthConfig } from "./oauth.js";
 import { accessConfig, authorizeAccess } from "./access.js";
 import { enrolledReadGrant, recordMcpProof } from "./setup-service.js";
@@ -211,11 +211,13 @@ function accessChallenge(request, id) {
   });
 }
 
-async function relay(stub, rpc) {
+async function relay(stub, rpc, { scope, signal, key } = {}) {
   try {
     return await stub.fetch(new Request("https://internal/rpc", {
-      method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify(rpc),
+      method: "POST", headers: { "content-type": "application/json",
+        ...(scope ? { "X-UDB-Cancel-Scope": scope } : {}),
+        ...(key ? { "X-UDB-Cancel-Key": key } : {}) },
+      body: JSON.stringify(rpc), ...(signal ? { signal } : {}),
     }));
   } catch { return error(503, "relay_unavailable_outcome_unknown"); }
 }
@@ -253,8 +255,24 @@ async function unavailable(response, code) {
   } }, [429, 502, 503, 504].includes(response.status) ? response.status : 503);
 }
 
+async function cancelRelay(stub, scope, body) {
+  try {
+    return await stub.fetch(new Request("https://internal/rpc/cancel", {
+      method: "POST", headers: { "content-type": "application/json",
+        "X-UDB-Cancel-Scope": scope },
+      body: JSON.stringify(body),
+    }));
+  } catch { return error(503, "relay_unavailable_outcome_unknown"); }
+}
+
+export async function cancellationScope(user, mode, fleetOwner) {
+  // Never accept a caller-supplied owner or a cancellation scope header.
+  // Device and account MCP resources have separate request-ID namespaces.
+  return digest(JSON.stringify([mode, user.subject, fleetOwner || null]));
+}
+
 export async function handleMcp(request, env, id, stub, fetchImpl = fetch, access = null,
-    trustedFleetOwner = null) {
+    trustedFleetOwner = null, waitUntil = null) {
   const origin = request.headers.get("Origin");
   if (origin && origin !== new URL(request.url).origin) {
     console.warn(JSON.stringify({ event: "udb_mcp_scan_denied", category: "origin_mismatch" }));
@@ -321,6 +339,30 @@ export async function handleMcp(request, env, id, stub, fetchImpl = fetch, acces
       return error(400, "protocol_version_mismatch");
     return new Response(null, { status: 202,
       headers: { "cache-control": "no-store" } });
+  }
+  if (rpc.method === "notifications/cancelled") {
+    if (!validCancellation(rpc) || (!supported.has(version) && version !== MODERN_VERSION))
+      return error(400, "invalid_cancellation");
+    const meta = rpc.params._meta;
+    if (meta?.[META + "protocolVersion"] !== undefined &&
+        meta[META + "protocolVersion"] !== version)
+      return error(400, "protocol_version_mismatch");
+    if (version === MODERN_VERSION &&
+        (meta?.[META + "protocolVersion"] !== version ||
+         !meta?.[META + "clientCapabilities"] ||
+         typeof meta[META + "clientCapabilities"] !== "object" ||
+         Array.isArray(meta[META + "clientCapabilities"]) ||
+         request.headers.get("Mcp-Method") !== rpc.method))
+      return error(400, "invalid_cancellation");
+    // Cancelling never grants an operation; only an already admitted timed
+    // call under this authenticated principal can be stopped.
+    if (user.allowTools.includes("computer_desktop") ||
+        (user.enrolledOwner && user.catalogTools.includes("computer_desktop"))) {
+      const scope = await cancellationScope(user, mode, trustedFleetOwner);
+      const stopped = await cancelRelay(stub, scope, { rpcId: rpc.params.requestId });
+      if (!stopped.ok) return error(503, "cancellation_delivery_unverified");
+    }
+    return new Response(null, { status: 202, headers: { "cache-control": "no-store" } });
   }
   // Validate the JSON-RPC ID before constructing any detailed protocol
   // error. Otherwise malformed IDs can be reflected in mismatch responses
@@ -457,7 +499,17 @@ export async function handleMcp(request, env, id, stub, fetchImpl = fetch, acces
   // a second full relay round trip to the critical path. The primary RPC is
   // dispatched first; neither request grants access or replays a mutation.
   // Legacy/tenant grants retain their existing sequential diagnostic path.
-  const responsePending = relay(stub, rpc);
+  const timed = isTimedRpc(rpc);
+  const scope = timed ? await cancellationScope(user, mode, trustedFleetOwner) : undefined;
+  const key = timed ? crypto.randomUUID() : undefined;
+  if (timed && request.signal?.aborted)
+    return json({ error: "request_cancelled_before_dispatch", dispatched: false }, 409);
+  const onAbort = timed ? () => {
+    const cleanup = cancelRelay(stub, scope, { key });
+    if (waitUntil) waitUntil(cleanup);
+  } : null;
+  if (onAbort) request.signal.addEventListener("abort", onAbort, { once: true });
+  const responsePending = relay(stub, rpc, timed ? { scope, key, signal: request.signal } : {});
   const catalogProbeId = env.UDB_OWNER_STATUS_CATALOG_OVERLAP === "true" &&
     user.enrolledOwner && !useEdgeCatalog &&
     rpc.method === "tools/call" && rpc.params.name === "bridge_status"
@@ -466,7 +518,9 @@ export async function handleMcp(request, env, id, stub, fetchImpl = fetch, acces
     ? relay(stub, { jsonrpc: "2.0", id: catalogProbeId,
       method: "tools/list", params: {} }).catch(() => null)
     : null;
-  const response = await responsePending;
+  let response;
+  try { response = await responsePending; }
+  finally { if (onAbort) request.signal.removeEventListener("abort", onAbort); }
   if (!response.ok) {
     // Only an explicit DO "no device socket" response may yield an offline
     // diagnostic. Never relabel 429/timeout/uncertain dispatched outcomes.

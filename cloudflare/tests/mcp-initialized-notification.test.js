@@ -64,3 +64,36 @@ test("JSON-RPC requests and malformed notifications still need valid IDs", async
   }
   assert.equal(h.forwarded(), 0);
 });
+
+
+test("cancellation requires verified identity and forwards only its server-derived scope", async () => {
+  const requests = [];
+  const permitted = { ...env, UDB_ENABLE_OWNER_TOOLS: "true",
+    UDB_OWNER_TOOL_GRANTS: JSON.stringify({ [DEVICE]: {
+      "owner@example.test": ["computer_desktop"],
+    } }) };
+  const stub = { fetch: async req => {
+    requests.push({ path: new globalThis.URL(req.url).pathname,
+      scope: req.headers.get("X-UDB-Cancel-Scope"), body: await req.json() });
+    return new Response(null, { status: 202 });
+  }};
+  const call = (rpc, access = owner, config = permitted) => handleMcp(new Request(URL, {
+    method: "POST", headers: { "MCP-Protocol-Version": "2025-11-25",
+      "X-UDB-Cancel-Scope": "a".repeat(64) }, body: JSON.stringify(rpc),
+  }), config, DEVICE, stub, fetch, access);
+  const notification = { jsonrpc: "2.0", method: "notifications/cancelled",
+    params: { requestId: 23, reason: "discard this" } };
+  assert.equal((await call(notification, { ...owner,
+    getIdentity: async () => ({ email: "other@example.test" }) })).status, 403);
+  assert.equal((await call(notification, owner, env)).status, 202);
+  assert.equal(requests.length, 0);
+  assert.equal((await call({ ...notification, params: { requestId: [] }})).status, 400);
+  assert.equal((await call({ ...notification, id: 2 })).status, 400);
+  const accepted = await call(notification);
+  assert.equal(accepted.status, 202, JSON.stringify({ response: await accepted.text(), requests }));
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].path, "/rpc/cancel");
+  assert.match(requests[0].scope, /^[a-f0-9]{64}$/);
+  assert.notEqual(requests[0].scope, "a".repeat(64));
+  assert.deepEqual(requests[0].body, { rpcId: 23 });
+});

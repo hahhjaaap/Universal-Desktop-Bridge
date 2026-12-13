@@ -79,7 +79,7 @@ def _mock_pointer_target(monkeypatch, *, current_pid, send_input):
         "win32api",
         SimpleNamespace(
             SetCursorPos=lambda point: moves.append(point),
-            GetCursorPos=lambda: (10, 10),
+            GetCursorPos=lambda: moves[-1] if moves else (10, 10),
         ),
     )
     return desktop, moves
@@ -118,4 +118,16 @@ def test_stale_window_never_moves_pointer_via_mouse_move(monkeypatch):
     with pytest.raises(PolicyError, match="Window identity changed before input"):
         desktop._dispatch("mouse_move", window_id="fixture", x=20, y=20)
     assert moves == []
+    sent.assert_not_called()
+
+
+def test_clipped_cursor_never_clicks(monkeypatch):
+    sent = Mock(return_value=2)
+    desktop, moves = _mock_pointer_target(monkeypatch, current_pid=100, send_input=sent)
+    import win32api
+
+    monkeypatch.setattr(win32api, "GetCursorPos", lambda: (19, 20))
+    with pytest.raises(PolicyError, match="Cursor did not reach"):
+        desktop._dispatch("click", window_id="fixture", x=20, y=20)
+    assert moves == [(20, 20)]
     sent.assert_not_called()

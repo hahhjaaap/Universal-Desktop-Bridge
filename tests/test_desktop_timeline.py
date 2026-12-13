@@ -117,10 +117,10 @@ def desktop(monkeypatch):
         raw = ctypes.c_ubyte * native.INPUT_SIZE
         monkeypatch.setattr(timeline, "InputEvent", raw)
 
-        def key(vk, flags):
+        def key(vk, flags, scan=0):
             data = raw()
             data[0] = 1
-            struct.pack_into("<HHI", data, offset, vk, 0, flags)
+            struct.pack_into("<HHI", data, offset, vk, scan, flags)
             return data
 
         d.key = key
@@ -419,3 +419,156 @@ def test_small_preview_fallback_does_not_exceed_requested_width():
     result = desktop.capture((0, 0, 1920, 1080), 320)
     assert result["image_width"] == 320
     assert desktop._capture_png.call_args_list[1].args[1:] == (320, 240)
+
+
+def test_scan_chord_and_button_are_one_packet_and_cleanup_matches(desktop):
+    d = desktop
+    d.u.MapVirtualKeyW.side_effect = lambda key, _: {87: 17, 65: 30}[key]
+    step = dict(action="key_down", key="W+A", button="right", scan_code=True)
+    assert run(d, [step, dict(action="key_up", key="W+A", button="right")])["ok"]
+    calls = d.u.SendInput.call_args_list
+    assert [c.args[0] for c in calls] == [3, 3]
+    offset = 8 if calls[0].args[2] == 40 else 4
+
+    def wire(call, index):
+        return struct.unpack_from("<HHI", bytes(call.args[1][index]), offset)
+
+    assert wire(calls[0], 0) == (0, 17, 8) and wire(calls[0], 1) == (0, 30, 8)
+    assert wire(calls[1], 1) == (0, 30, 10) and wire(calls[1], 2) == (0, 17, 10)
+    assert d.events[0][-1] == (0, 0, 0, 8) and d.events[1][0] == (0, 0, 0, 16)
+    d.u.SendInput.reset_mock()
+    d.accept = lambda n: 1
+    assert run(d, [step])["outcome_unknown"]
+    assert wire(d.u.SendInput.call_args_list[-1], 0) == (0, 17, 10)
+    d.u.GetAsyncKeyState.side_effect = lambda vk: 32768 if vk == 87 else 0
+    d.u.SendInput.reset_mock()
+    assert not run(d, [step])["ok"]
+    d.u.SendInput.assert_not_called()
+
+
+@pytest.fixture
+def cards(desktop):
+    # A timer outside the play area changes on every read. Moving the card
+    # changes only the table. All cursor and input calls remain simulated.
+    d = desktop
+    del d.screenshot
+    d.gui.GetClassName.return_value = "cards"
+    d.gui.GetWindowText.return_value = "Solitaire fixture"
+    d.process = Mock()
+    d.process.GetWindowThreadProcessId.return_value = (1, 8)
+    d.gui.ScreenToClient.side_effect = lambda hwnd, p: p
+    d.path = []
+    api = sys.modules["win32api"]
+    api.SetCursorPos = d.path.append
+    api.GetCursorPos = lambda: d.path[-1]
+    d.window_id = "b" * 32
+    d.region = [10, 10, 95, 92]
+    d.card = 20
+    d.clock = 0
+
+    def capture(box):
+        d.clock += 1
+        lft, top, right, bottom = box
+        w, h = right - lft, bottom - top
+        raw = bytearray(b"\x33\x60\x10\x00" * (w * h))
+        if top == 0:
+            raw[1] = d.clock
+        for y in range(20, 35):
+            pos = ((y - top) * w + d.card - lft) * 4
+            raw[pos : pos + 40] = b"\xff" * 40
+        png = timeline._accelerate.native.encode_bgrx_png(memoryview(raw), w, h, 0)
+        return dict(bounds=list(box), png_base64=base64.b64encode(png).decode("ascii"))
+
+    d.capture = capture
+    return d
+
+
+def test_solitaire_clock_region_click_and_drag_observe(cards):
+    d = cards
+    view = dict(action="observe", region=d.region)
+    click = dict(action="click_at", x=23, y=25, duration_ms=12)
+
+    def invoke(steps):
+        return d._dispatch("fastpath", d.window_id, steps=steps)
+
+    whole = invoke([{"action": "observe"}])
+    assert not invoke([dict(click, expected_frame=whole["frame_id"])])["ok"]
+    assert not d.events and not d.path
+    crop = invoke([view])
+    step = dict(click, region=d.region, expected_frame=crop["frame_id"])
+    for bad in [
+        dict(step, x=9),
+        dict(step, region=[9, 10, 94, 92]),
+        dict(step, region=[0, 0, 102, 92]),
+    ]:
+        assert not invoke([bad])["ok"]
+    d.card = 30
+    assert not invoke([step])["ok"]
+    assert not d.events and not d.path
+    d.card = 20
+    assert invoke([step])["ok"]
+    assert d.path == [(23, 25)]
+    d.path.clear()
+
+    def drop():
+        if d.events[-1] == [(0, 0, 0, 4)]:
+            d.card = d.path[-1][0] - 3
+
+    d.control.note_injected.side_effect = drop
+    drag = dict(
+        step, action="drag_drop", from_x=23, from_y=25, x=75, y=20, duration_ms=80
+    )
+    result = invoke([drag, view])
+    assert result["ok"] and result["frame_id"] != crop["frame_id"]
+    assert d.path[0] == (23, 25) and d.path[-1] == (75, 20)
+    assert sorted(d.path) == d.path and d.card == 72
+    assert d.events == [[(0, 0, 0, 2)], [(0, 0, 0, 4)]] * 2
+    assert not result["replay_safe"]
+
+
+@pytest.mark.parametrize("stop", ["clipped", "human", "pause", "foreground", "cancel"])
+def test_pointer_interruption_never_repeats_down(cards, stop):
+    d = cards
+    if stop == "clipped":
+        sys.modules["win32api"].GetCursorPos = lambda: (20, 22)
+
+    def interrupt():
+        if stop == "human":
+            d.path.append((50, 50))
+        if stop == "pause":
+            d._check_physical_target.side_effect = PolicyError("paused")
+        if stop == "foreground":
+            d.gui.GetForegroundWindow.return_value = 66
+        if stop == "cancel":
+            cancelled.set()
+
+    cancelled = threading.Event()
+    d.cancelled = cancelled.is_set
+    d.control.note_injected.side_effect = interrupt
+    result = run(
+        d,
+        [
+            dict(action="drag_drop", from_x=20, from_y=20, x=80, y=60, duration_ms=50),
+            LOOK,
+        ],
+    )
+    assert not result["ok"] and result["outcome_unknown"] and not result["replay_safe"]
+    assert d.events == ([] if stop == "clipped" else [[(0, 0, 0, 2)], [(0, 0, 0, 4)]])
+    assert d.clock == 0
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        dict(action="observe", region=[0, 0, 500, 500]),
+        dict(action="observe", region=[False, 0, 30, 30]),
+        dict(action="observe", region=[0, 0, 30, 30], max_width=512),
+        dict(action="click_at", x=1, y=2, region=[0, 0, 10, 10]),
+        dict(action="click_at", x=1, y=2, expected_frame="invalid"),
+        dict(action="drag_drop", x=1, y=2, from_x=5, from_y=6, duration_ms=39),
+        dict(action="key_down", key="W", scan_code=17),
+    ],
+)
+def test_bad_game_step_rejected_before_any_effect(desktop, row):
+    assert not run(desktop, [DOWN, row])["ok"]
+    desktop.resolve.assert_not_called()

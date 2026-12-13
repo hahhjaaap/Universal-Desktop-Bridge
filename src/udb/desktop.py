@@ -74,6 +74,15 @@ def mcp_command(home: Path):
         raise PolicyError("Invalid installed stdio MCP manifest") from None
 
 
+def read_gui_settings(state):
+    from .owner_command import CommandError, read_object
+
+    try:
+        return read_object(state / "gui.json", 4096)
+    except (ValueError, OSError, CommandError):
+        return {}
+
+
 class DesktopController:
     def __init__(self, home: Path, monitor=True):
         self.home = Path(home)
@@ -115,21 +124,20 @@ class DesktopController:
             return {}
 
     def settings(self):
-        from .owner_command import CommandError, read_object
-
-        try:
-            return read_object(self.agent.state / "gui.json", 4096)
-        except (FileNotFoundError, ValueError, OSError, CommandError):
-            return {}
+        return read_gui_settings(self.agent.state)
 
     def save_settings(self, settings):
         from .host_client import atomic_json
         from .ui_theme import normalize_preference
 
-        # Only allow-listed presentation/launch preferences; never credentials.
         safe = {k: bool(settings.get(k)) for k in ("motion", "autoconnect")}
         if "theme" in settings:
             safe["theme"] = normalize_preference(settings["theme"])
+        locale = settings.get(
+            "language", read_gui_settings(self.agent.state).get("language")
+        )
+        if locale in ("en", "vi"):
+            safe["language"] = locale
         atomic_json(self.agent.state / "gui.json", safe)
 
     def configure(self, tunnel_id, key=""):

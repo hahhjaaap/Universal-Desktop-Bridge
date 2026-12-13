@@ -269,3 +269,54 @@ def test_sign_in_starts_only_consented_pairing_with_terminal_off(profile, monkey
     pair(home, "b" * 32)
     ctl.start_cloud(safe_settings=settings, reconnect=True)
     assert len(called) == 1
+
+
+def test_setup_can_explicitly_convert_owned_background_startup(profile, monkeypatch):
+    app, _, ctl = profile
+    current = dict(
+        supported=True, enabled=True, matches_current=True, gui_enabled=False
+    )
+    calls = []
+    monkeypatch.setattr(autostart, "status", lambda _: current)
+
+    def change(settings, value, *, replace_owned):
+        calls.append((value, replace_owned))
+        current.update(gui_enabled=value, enabled=value)
+
+    monkeypatch.setattr(autostart, "set_gui_startup", change)
+    dialog = setup_gui.SetupDialog(ctl.agent, ctl)
+    dialog.show()
+    app.processEvents()
+    assert dialog.logon.isEnabled() and not dialog.logon.isChecked()
+    assert not calls
+    dialog.logon.click()
+    assert calls == [(True, True)] and dialog.logon.isChecked()
+    dialog.logon.click()
+    assert calls == [(True, True), (False, False)] and not dialog.logon.isChecked()
+    dialog.reject()
+
+
+def test_finishing_setup_preserves_unchosen_background_startup(profile, monkeypatch):
+    _, settings, ctl = profile
+    pair(settings.home)
+    monkeypatch.setattr(
+        autostart,
+        "status",
+        lambda _: dict(
+            supported=True, enabled=True, matches_current=True, gui_enabled=False
+        ),
+    )
+    monkeypatch.setattr(
+        autostart,
+        "set_gui_startup",
+        lambda *a, **kw: pytest.fail("Unchecked legacy startup must be preserved"),
+    )
+    dialog = setup_gui.SetupDialog(ctl.agent, ctl)
+    dialog.phase = "permissions"
+    dialog.info = dict(device=DEVICE, endpoint=ACCOUNT, fleet=True)
+    dialog.render()
+    assert dialog.logon.isEnabled() and not dialog.logon.isChecked()
+    dialog.save()
+    assert not dialog.error
+    assert setup.read_journal(settings.home)["phase"] == "authenticated_mcp_verified"
+    assert not (settings.home / "state/computer-access.dpapi").exists()

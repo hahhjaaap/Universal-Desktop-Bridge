@@ -21,7 +21,13 @@ from . import _accelerate
 from . import hyperspeed_perf as perf
 from .computer_capture import encode_bgrx_png as encode_bgrx_png
 from .core import PolicyError
-from .desktop_guest import InputEvent, KeyInput, MouseInput
+from .desktop_guest import (
+    VIRTUAL_KEYS,
+    InputEvent,
+    key_input,
+    mouse_input,
+    unicode_events,
+)
 from .windows_actions import DESKTOP_ACTIONS, UIA_ACTIONS
 
 _UIA_HELPER = Path(__file__).with_name("computer_uia.ps1")
@@ -665,11 +671,7 @@ class Desktop:
                 raise PartialInputAccepted(message, inserted)
             raise PolicyError(message)
 
-    def key(self, vk=0, scan=0, flags=0):
-        event = InputEvent()
-        event.type = 1
-        event.data.ki = KeyInput(vk, scan, flags, 0, 0)
-        return event
+    key = staticmethod(key_input)
 
     def _unicode_events(self, data):
         native = _accelerate.native
@@ -677,11 +679,7 @@ class Desktop:
             return (InputEvent * len(data)).from_buffer_copy(
                 native.unicode_events(data)
             )
-        events = []
-        for i in range(0, len(data), 2):
-            unit = int.from_bytes(data[i : i + 2], "little")
-            events.extend([self.key(scan=unit, flags=4), self.key(scan=unit, flags=6)])
-        return events
+        return unicode_events(data, self.key)
 
     @staticmethod
     def _mouse_events(flags):
@@ -690,13 +688,7 @@ class Desktop:
             return (InputEvent * len(flags)).from_buffer_copy(
                 native.mouse_events(flags)
             )
-        events = []
-        for flag, data in flags:
-            event = InputEvent()
-            event.type = 0
-            event.data.mi = MouseInput(0, 0, data, flag, 0, 0)
-            events.append(event)
-        return events
+        return [mouse_input(flag, data) for flag, data in flags]
 
     def uia(
         self,
@@ -1031,29 +1023,7 @@ class Desktop:
                 self.send(hwnd, self._unicode_events(data[at : at + 64]))
             return dict(injected_characters=len(text), verified_application_text=False)
         if action == "key":
-            names = {
-                "CTRL": 17,
-                "ALT": 18,
-                "SHIFT": 16,
-                "ENTER": 13,
-                "TAB": 9,
-                "ESC": 27,
-                "BACKSPACE": 8,
-                "DELETE": 46,
-                "HOME": 36,
-                "END": 35,
-                "LEFT": 37,
-                "UP": 38,
-                "RIGHT": 39,
-                "DOWN": 40,
-                "SPACE": 32,
-                "WIN": 91,
-                "PAGEUP": 33,
-                "PAGEDOWN": 34,
-            }
-            names.update({chr(n): n for n in range(65, 91)})
-            names.update({str(n): 48 + n for n in range(10)})
-            names.update({"F" + str(n): 111 + n for n in range(1, 13)})
+            names = VIRTUAL_KEYS
             parts = key.upper().split("+")
             if not 1 <= len(parts) <= 4 or any(k not in names for k in parts):
                 raise PolicyError("Unsupported key chord")
@@ -1122,9 +1092,7 @@ class Desktop:
             except PartialInputAccepted as exc:
                 # Only release a button whose down event was actually accepted.
                 if action == "click" and exc.accepted % 2 == 1:
-                    e = InputEvent()
-                    e.type = 0
-                    e.data.mi = MouseInput(0, 0, 0, up, 0, 0)
+                    e = mouse_input(up)
                     self.u.SendInput(1, (InputEvent * 1)(e), ctypes.sizeof(InputEvent))
                 raise
             return dict(injected=True, verified_application_result=False)
@@ -1619,9 +1587,7 @@ class Desktop:
             win32api.SetCursorPos((from_x, from_y))
             if getattr(self, "control", None):
                 self.control.note_injected()
-            event = InputEvent()
-            event.type = 0
-            event.data.mi = MouseInput(0, 0, 0, down, 0, 0)
+            event = mouse_input(down)
             if win32api.GetCursorPos() != (from_x, from_y):
                 raise PolicyError("Cursor did not reach drag source")
             self.checked_point(hwnd, from_x, from_y)
@@ -1664,9 +1630,7 @@ class Desktop:
                     raise PolicyError("Cursor did not reach drop point")
         finally:
             if pressed:
-                event = InputEvent()
-                event.type = 0
-                event.data.mi = MouseInput(0, 0, 0, up, 0, 0)
+                event = mouse_input(up)
                 self.u.SendInput(1, (InputEvent * 1)(event), ctypes.sizeof(InputEvent))
         return dict(injected=True, cursor=list(last), verified_application_result=False)
 

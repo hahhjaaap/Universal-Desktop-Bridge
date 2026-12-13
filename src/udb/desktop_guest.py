@@ -191,6 +191,85 @@ class BitmapHeader(ctypes.Structure):
     ]
 
 
+# These data definitions also ship inside the self-contained guest script.
+# Host and guest retain separate chord policies, target checks and release paths.
+VIRTUAL_KEYS = {
+    "CTRL": 17,
+    "ALT": 18,
+    "SHIFT": 16,
+    "ENTER": 13,
+    "TAB": 9,
+    "ESC": 27,
+    "BACKSPACE": 8,
+    "DELETE": 46,
+    "HOME": 36,
+    "END": 35,
+    "LEFT": 37,
+    "UP": 38,
+    "RIGHT": 39,
+    "DOWN": 40,
+    "SPACE": 32,
+    "WIN": 91,
+    "PAGEUP": 33,
+    "PAGEDOWN": 34,
+    **{chr(v): v for v in (*range(48, 58), *range(65, 91))},
+    **{f"F{n}": 111 + n for n in range(1, 13)},
+}
+_GUEST_KEYS = {name.lower(): vk for name, vk in VIRTUAL_KEYS.items()}
+_GUEST_KEYS["escape"] = 27
+_UIA_FIELDS = (
+    "name",
+    "automation_id",
+    "control_type",
+    "value",
+    "timeout_seconds",
+    "window_title",
+    "window_id",
+)
+UIA_STEPS = ("snapshot", "wait_for", "element_invoke", "element_set_text")
+BATCH_ACTIONS = ("state", *UIA_STEPS, "move", "click", "type", "press", "scroll", "app")
+_STEP_FIELDS = frozenset(
+    (
+        "action",
+        "x",
+        "y",
+        "text",
+        "keys",
+        "button",
+        "clicks",
+        "delta",
+        *_UIA_FIELDS,
+        "operation",
+        "app",
+        "path",
+        "width",
+        "height",
+    )
+)
+
+
+def key_input(vk=0, scan=0, flags=0):
+    event = InputEvent()
+    event.type = 1
+    event.data.ki = KeyInput(vk, scan, flags, 0, 0)
+    return event
+
+
+def mouse_input(flags, data=0):
+    event = InputEvent()
+    event.type = 0
+    event.data.mi = MouseInput(0, 0, data, flags, 0, 0)
+    return event
+
+
+def unicode_events(data, key):
+    return [
+        key(scan=unit, flags=flags)
+        for (unit,) in struct.iter_unpack("<H", data)
+        for flags in (4, 6)
+    ]
+
+
 class GuestDesktop:
     def __init__(self, config):
         assert_guest(config)  # Must precede loading any input-capable interface.
@@ -376,25 +455,9 @@ class GuestDesktop:
             )
 
     def key(self, vk=0, scan=0, flags=0):
-        if vk in (
-            0x21,
-            0x22,
-            0x23,
-            0x24,
-            0x25,
-            0x26,
-            0x27,
-            0x28,
-            0x2D,
-            0x2E,
-            0x5B,
-            0x5C,
-        ):
+        if 0x21 <= vk <= 0x28 or vk in (0x2D, 0x2E, 0x5B, 0x5C):
             flags |= 1
-        event = InputEvent()
-        event.type = 1
-        event.data.ki = KeyInput(vk, scan, flags, 0, 0)
-        return event
+        return key_input(vk, scan, flags)
 
     def move(self, x, y):
         state = self.state()
@@ -658,14 +721,8 @@ class GuestDesktop:
         self.move(x, y)
         down, up = (0x0002, 0x0004) if button == "left" else (0x0008, 0x0010)
         for _ in range(clicks):
-            events = []
-            for flags in (down, up):
-                event = InputEvent()
-                event.type = 0
-                event.data.mi = MouseInput(0, 0, 0, flags, 0, 0)
-                events.append(event)
             try:
-                self.send(events)
+                self.send([mouse_input(down), mouse_input(up)])
             except RuntimeError as exc:
                 if "Guest SendInput blocked" not in str(exc) or button != "left":
                     raise
@@ -681,17 +738,9 @@ class GuestDesktop:
             self.ai_cursor("type")
             return
         data = text.encode("utf-16-le")
-        events = []
         try:
-            for i in range(0, len(data), 2):
-                unit = int.from_bytes(data[i : i + 2], "little")
-                events.extend(
-                    (self.key(scan=unit, flags=4), self.key(scan=unit, flags=6))
-                )
-                if len(events) >= 256:
-                    self.send(events)
-                    events = []
-            self.send(events)
+            for offset in range(0, len(data), 256):
+                self.send(unicode_events(data[offset : offset + 256], self.key))
         except RuntimeError as exc:
             if "Guest SendInput blocked" not in str(exc):
                 raise
@@ -699,30 +748,7 @@ class GuestDesktop:
         self.ai_cursor("type")
 
     def press(self, keys):
-        names = {
-            "ctrl": 0x11,
-            "alt": 0x12,
-            "shift": 0x10,
-            "win": 0x5B,
-            "enter": 0x0D,
-            "tab": 9,
-            "escape": 0x1B,
-            "esc": 0x1B,
-            "backspace": 8,
-            "delete": 0x2E,
-            "space": 0x20,
-            "left": 0x25,
-            "up": 0x26,
-            "right": 0x27,
-            "down": 0x28,
-            "home": 0x24,
-            "end": 0x23,
-            "pageup": 0x21,
-            "pagedown": 0x22,
-        }
-        names.update({chr(i).lower(): i for i in range(65, 91)})
-        names.update({str(i): 48 + i for i in range(10)})
-        names.update({f"f{i}": 0x6F + i for i in range(1, 13)})
+        names = _GUEST_KEYS
         parts = keys.lower().split("+")
         if len(parts) > 5 or any(p not in names for p in parts):
             raise ValueError("Unsupported guest key combination")
@@ -738,10 +764,7 @@ class GuestDesktop:
                 self.send([self.key(vk, flags=2)])
 
     def scroll(self, delta):
-        event = InputEvent()
-        event.type = 0
-        event.data.mi = MouseInput(0, 0, delta & 0xFFFFFFFF, 0x0800, 0, 0)
-        self.send([event])
+        self.send([mouse_input(0x0800, delta & 0xFFFFFFFF)])
 
     def screenshot_dotnet(self, path, state):
         """Guest-only fallback for GDI screen capture blocked by ProtectedClient."""
@@ -944,6 +967,12 @@ def read_command_mailbox(path):
         return None
 
 
+def _trace_command(event, rid, action):
+    print(
+        json.dumps(dict(event=event, id=rid, action=action, at=time.time())), flush=True
+    )
+
+
 def main():
     config = json.loads((INPUT / "session.json").read_text("utf-8"))
     desktop = GuestDesktop(config)
@@ -1019,37 +1048,9 @@ def main():
                     started = time.perf_counter()
                     last_activity = time.monotonic()
                     desktop.refresh_input_desktop()
-                    print(
-                        json.dumps(
-                            {
-                                "event": "command_start",
-                                "id": rid,
-                                "action": action,
-                                "at": time.time(),
-                            }
-                        ),
-                        flush=True,
-                    )
+                    _trace_command("command_start", rid, action)
                     if action == "batch":
                         result = desktop.batch(c)
-                    elif action == "app":
-                        result = desktop.app(c)
-                    elif action in (
-                        "snapshot",
-                        "wait_for",
-                        "element_invoke",
-                        "element_set_text",
-                    ):
-                        result = desktop.accessibility(
-                            action,
-                            name=c.get("name", ""),
-                            automation_id=c.get("automation_id", ""),
-                            control_type=c.get("control_type", ""),
-                            value=c.get("value", ""),
-                            timeout_seconds=int(c.get("timeout_seconds", 6)),
-                            window_title=c.get("window_title", ""),
-                            window_id=c.get("window_id", ""),
-                        )
                     elif action == "screenshot":
                         result = desktop.screenshot(
                             OUTPUT / "replies" / (rid + ".png"),
@@ -1058,30 +1059,6 @@ def main():
                                 for k in ("x", "y", "width", "height", "max_width")
                             },
                         )
-                    elif action == "state":
-                        result = desktop.state()
-                    elif action == "move":
-                        desktop.move(int(c["x"]), int(c["y"]))
-                        result = desktop.state()
-                    elif action == "click":
-                        desktop.click(
-                            int(c["x"]), int(c["y"]), c["button"], int(c["clicks"])
-                        )
-                        result = desktop.state()
-                    elif action == "type":
-                        if len(c["text"]) > 2000:
-                            raise ValueError("Text too long")
-                        desktop.type_text(c["text"])
-                        result = desktop.state()
-                    elif action == "press":
-                        desktop.press(c["keys"])
-                        result = desktop.state()
-                    elif action == "scroll":
-                        delta = int(c["delta"])
-                        if not -1200 <= delta <= 1200:
-                            raise ValueError("Scroll limit")
-                        desktop.scroll(delta)
-                        result = desktop.state()
                     elif action == "open_demo":
                         if demo is None or demo.poll() is not None:
                             demo = subprocess.Popen(
@@ -1110,7 +1087,7 @@ def main():
                         )
                         return
                     else:
-                        raise ValueError("Unknown guest action")
+                        result = desktop.step(c, mailbox=True)
                     write_json(
                         OUTPUT / "replies" / (rid + ".json"),
                         {
@@ -1125,17 +1102,7 @@ def main():
                             },
                         },
                     )
-                    print(
-                        json.dumps(
-                            {
-                                "event": "command_done",
-                                "id": rid,
-                                "action": action,
-                                "at": time.time(),
-                            }
-                        ),
-                        flush=True,
-                    )
+                    _trace_command("command_done", rid, action)
                 except Exception as error:
                     write_json(
                         OUTPUT / "replies" / (rid + ".json"),
@@ -1154,55 +1121,24 @@ def main():
 def validate_steps(steps):
     if not isinstance(steps, list) or not 1 <= len(steps) <= 12:
         raise ValueError("Batch requires 1..12 steps")
-    allowed = {
-        "state",
-        "snapshot",
-        "wait_for",
-        "element_invoke",
-        "element_set_text",
-        "move",
-        "click",
-        "type",
-        "press",
-        "scroll",
-        "app",
-    }
-    common = {
-        "action",
-        "x",
-        "y",
-        "text",
-        "keys",
-        "button",
-        "clicks",
-        "delta",
-        "name",
-        "automation_id",
-        "control_type",
-        "value",
-        "timeout_seconds",
-        "window_title",
-        "operation",
-        "app",
-        "path",
-        "width",
-        "height",
-        "window_id",
-    }
+    # JSON array framing plus the default ", " separator for each pair.
+    total = 2 + 2 * (len(steps) - 1)
     result = []
     for step in steps:
         if (
             not isinstance(step, dict)
-            or set(step) - common
-            or step.get("action") not in allowed
+            or step.keys() - _STEP_FIELDS
+            or step.get("action") not in BATCH_ACTIONS
         ):
             raise ValueError("Invalid batch step or unknown fields")
-        if len(json.dumps(step, ensure_ascii=False).encode("utf8")) > 5000:
+        size = len(json.dumps(step, ensure_ascii=False).encode("utf8"))
+        total += size
+        if size > 5000:
             raise ValueError("Batch step too large")
         if step["action"] == "app" and step.get("operation") == "close":
             raise ValueError("Closing applications requires a separate explicit action")
         result.append(dict(step))
-    if len(json.dumps(result, ensure_ascii=False).encode("utf8")) > 12000:
+    if total > 12000:
         raise ValueError("Batch payload exceeds 12000 bytes")
     return result
 
@@ -1407,43 +1343,40 @@ def _app(self, c):
     raise ValueError("Unknown guest application operation")
 
 
-def _step(self, c):
+def _step(self, c, *, mailbox=False):
+    """Top-level commands require explicit fields. Batch rows have defaults."""
     action = c["action"]
-    if action == "state":
-        return self.state()
     if action == "app":
         return self.app(c)
-    if action in ("snapshot", "wait_for", "element_invoke", "element_set_text"):
-        return self.accessibility(
-            action,
-            **{
-                k: c[k]
-                for k in (
-                    "name",
-                    "automation_id",
-                    "control_type",
-                    "value",
-                    "timeout_seconds",
-                    "window_title",
-                    "window_id",
-                )
-                if k in c
-            },
-        )
-    if action == "move":
-        self.move(c.get("x", 0), c.get("y", 0))
-    elif action == "click":
-        self.click(
-            c.get("x", 0), c.get("y", 0), c.get("button", "left"), c.get("clicks", 1)
-        )
+    if action in UIA_STEPS:
+        options = {k: c[k] for k in _UIA_FIELDS if k in c}
+        if mailbox:
+            options["timeout_seconds"] = int(c.get("timeout_seconds", 6))
+        return self.accessibility(action, **options)
+    if action in ("move", "click"):
+        x, y = (int(c["x"]), int(c["y"])) if mailbox else (c.get("x", 0), c.get("y", 0))
+        if action == "move":
+            self.move(x, y)
+        elif mailbox:
+            self.click(x, y, c["button"], int(c["clicks"]))
+        else:
+            self.click(x, y, c.get("button", "left"), c.get("clicks", 1))
     elif action == "type":
-        self.type_text(c.get("text", ""))
+        text = c["text"] if mailbox else c.get("text", "")
+        if len(text) > 2000:
+            raise ValueError("Text too long")
+        self.type_text(text)
     elif action == "press":
-        self.press(c.get("keys", ""))
+        self.press(c["keys"] if mailbox else c.get("keys", ""))
     elif action == "scroll":
-        self.scroll(c.get("delta", 0))
-    else:
-        raise ValueError("Unsupported guest step")
+        delta = int(c["delta"]) if mailbox else c.get("delta", 0)
+        if not -1200 <= delta <= 1200:
+            raise ValueError("Scroll limit")
+        self.scroll(delta)
+    elif action != "state":
+        raise ValueError(
+            "Unknown guest action" if mailbox else "Unsupported guest step"
+        )
     return self.state()
 
 

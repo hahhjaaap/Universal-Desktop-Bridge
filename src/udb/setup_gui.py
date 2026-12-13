@@ -371,12 +371,22 @@ class SetupDialog(QDialog):
     def read_startup(self):
         try:
             current = autostart.status(self.settings)
-            owned = current.get("matches_current") and current.get("gui_enabled")
+            owned = current.get("matches_current")
             self.logon.setEnabled(
                 bool(current["supported"] and (not current["enabled"] or owned))
             )
-            self.logon.setChecked(bool(owned))
+            self._gui_startup_owned = bool(owned and current.get("gui_enabled"))
+            self.logon.setChecked(self._gui_startup_owned)
+            self.logon.setToolTip(
+                self.t(
+                    "Replace UDB's background startup with the full window. Automatic connection is controlled separately.",
+                    "Đổi khởi động nền của UDB thành cửa sổ đầy đủ. Tự kết nối được quản lý riêng.",
+                )
+                if owned and not self._gui_startup_owned
+                else ""
+            )
         except Exception:
+            self._gui_startup_owned = False
             self.logon.setEnabled(False)
 
     def apply_startup(self, value):
@@ -384,7 +394,7 @@ class SetupDialog(QDialog):
             return
         if foreground(self):
             try:
-                autostart.set_gui_startup(self.settings, value)
+                autostart.set_gui_startup(self.settings, value, replace_owned=value)
                 if self.error == "startup":
                     self.error = None
             except Exception:
@@ -561,8 +571,14 @@ class SetupDialog(QDialog):
                 ):
                     raise ValueError
                 if self.controller is not None:
-                    if self.logon.isEnabled():
-                        autostart.set_gui_startup(self.settings, self.logon.isChecked())
+                    if self.logon.isEnabled() and (
+                        self.logon.isChecked() or self._gui_startup_owned
+                    ):
+                        autostart.set_gui_startup(
+                            self.settings,
+                            self.logon.isChecked(),
+                            replace_owned=self.logon.isChecked(),
+                        )
                     remember_route(
                         self.agent.home,
                         pairing,

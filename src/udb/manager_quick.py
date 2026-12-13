@@ -17,8 +17,8 @@ from PySide6.QtWidgets import (
 )
 
 from .activity import event_status
-from .activity_gui import event_title
-from .activity_presenter import ActivityFeed, event_state, summary
+from .activity_gui import event_hint, event_title
+from .activity_presenter import ActivityFeed, summary
 from .bridge_style import Button, box, brand, card, text, vector
 from .bridge_style import strings as tr_text
 from .manager_widgets import (
@@ -34,6 +34,7 @@ class QuickControls(QDialog):
         super().__init__(owner, Qt.WindowType.Window)
         self.owner = owner
         self.tray = None
+        self._tray_menu = None
         self.worker = None
         self.feed = ActivityFeed(owner.agent.home)
         self.events = []
@@ -145,8 +146,8 @@ class QuickControls(QDialog):
         )
         menu.addSeparator()
         menu.addAction(tr_text("Quit UDB", "Thoát UDB"), self.request_quit)
-        old = self.tray.contextMenu()
         self.tray.setContextMenu(menu)
+        old, self._tray_menu = self._tray_menu, menu
         if old:
             old.deleteLater()
 
@@ -314,7 +315,7 @@ class QuickControls(QDialog):
         self.history.setVisible(bool(self.events))
         for event in self.events[:8]:
             item = QTreeWidgetItem([event_title(event), event_status(event)])
-            item.setToolTip(1, tr_text(event_status(event), event_state(event)))
+            item.setToolTip(1, event_hint(event))
             item.setToolTip(
                 0,
                 "<qt>"

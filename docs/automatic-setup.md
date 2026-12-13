@@ -8,6 +8,14 @@ Uncheck **Open UDB when I sign in to Windows** in setup or change it later in
 **Finish** saves the separate reconnect preference for this pairing.
 Disconnecting also turns off automatic reconnect. No startup option grants access.
 
+For an existing UDB background startup, turn on **Open UDB at sign-in** in
+Settings to replace UDB's verified startup helper with the full window. The
+separate reconnect preference stays unchanged. Custom startup entries are kept.
+If UDB is already running without a window, opening the GUI offers **Open UDB**
+or **Keep running**. Opening waits for the background manager and its owned tasks
+to stop safely before taking over; a failed or unconfirmed stop leaves the
+existing session in control. Independently started Cloud Agents are not stopped.
+
 The existing attended console alternative is
 
 ~~~powershell

@@ -10,7 +10,7 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6.QtSvg")
 
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import QPoint, QRect, QTimer
 from PySide6.QtWidgets import QApplication, QScrollArea
 
 from udb import autostart, connection, desktop_control, manager, setup, setup_gui
@@ -27,6 +27,7 @@ def screen(tmp_path, monkeypatch):
     app.setProperty("udb_language", "en")
     app.setProperty("motion", False)
     ctl = DesktopController(tmp_path, monitor=False)
+    ctl.save_settings({"language": "en", "theme": "dark", "motion": False})
     monkeypatch.setattr(
         autostart, "status", lambda _: dict(supported=False, enabled=False)
     )
@@ -96,6 +97,9 @@ def test_live_filters_and_redacts_metadata(screen):
     live.filters.buttons()[3].click()
     assert live.timeline.topLevelItemCount() == 1
     assert live.timeline.topLevelItem(0).text(1) == "Other UDB tool"
+    assert live.timeline.topLevelItem(0).toolTip(2) == "Needs review"
+    live.filters.buttons()[2].click()
+    assert live.timeline.topLevelItem(0).toolTip(2) == "Result returned"
     win.navigate(0)
     assert win.event_rows[0][1].text() == "Other UDB tool"
 
@@ -152,3 +156,97 @@ def test_startup_shows_full_window_even_with_tray(tmp_path, monkeypatch):
         app.setProperty("udb_language", before)
     assert observed == [(True, False)]
     assert not (tmp_path / "state/manager.lock").exists()
+
+
+@pytest.mark.parametrize("locale", ["en", "vi"])
+@pytest.mark.parametrize("paired", [False, True])
+def test_layout_stays_within_viewport_at_navigation_breakpoints(
+    screen, monkeypatch, locale, paired
+):
+    win = screen
+    if paired:
+        pair = (setup.PRIVATE_RELAY, "a" * 32)
+        (win.agent.home / "cloud-pairing.json").write_text(
+            json.dumps(dict(relay=pair[0], device_id=pair[1]))
+        )
+        connection.remember_route(win.agent.home, pair, True, reconnect=True)
+        monkeypatch.setattr(win.controller, "alive", lambda name: name == "cloud")
+    win.preference("language", locale)
+    QApplication.processEvents()
+    for width in (710, 900, 980, 1024, 1170):
+        win.resize(width, 650)
+        for index in range(5):
+            win.navigate(index)
+            QApplication.processEvents()
+            assert win.width() == width
+            for control in (win.heading, win.quick, win.pause, win.cut):
+                if control.isVisible():
+                    bounds = QRect(control.mapTo(win, QPoint(0, 0)), control.size())
+                    assert win.rect().contains(bounds), (locale, width, index)
+            page = win.stack.currentWidget()
+            if isinstance(page, QScrollArea):
+                assert page.horizontalScrollBar().maximum() == 0, (locale, width, index)
+
+
+@pytest.mark.parametrize(
+    ("key", "attribute", "value"),
+    [
+        ("theme", "appearance", "light"),
+        ("language", "locale_picker", "vi"),
+        ("motion", "motion", True),
+    ],
+)
+def test_failed_preference_save_restores_control_and_can_retry(
+    screen, monkeypatch, key, attribute, value
+):
+    win = screen
+    win.navigate(4)
+    before = win.controller.settings()
+    app = QApplication.instance()
+    properties = {k: app.property(k) for k in ("udb_theme", "udb_language", "motion")}
+    control = getattr(win, attribute)
+    old = control.isChecked() if key == "motion" else control.currentData()
+
+    def change():
+        if key == "motion":
+            control.click()
+        else:
+            control.setCurrentIndex(control.findData(value))
+            control.activated.emit(control.currentIndex())
+        app.processEvents()
+
+    def fail(_):
+        raise OSError("synthetic storage failure")
+
+    with monkeypatch.context() as patcher:
+        patcher.setattr(win.controller, "save_settings", fail)
+        change()
+    assert win.notice.isVisible()
+    assert win.controller.settings() == before
+    assert (control.isChecked() if key == "motion" else control.currentData()) == old
+    assert {k: app.property(k) for k in properties} == properties
+    change()
+    assert win.controller.settings()[key] == value
+    assert not win.notice.isVisible()
+
+
+def test_settings_can_convert_verified_background_startup(screen, monkeypatch):
+    win = screen
+    state = dict(supported=True, enabled=True, matches_current=True, gui_enabled=False)
+    calls = []
+    monkeypatch.setattr(autostart, "status", lambda _: state)
+
+    def change(settings, enabled, *, replace_owned):
+        calls.append((enabled, replace_owned))
+        state["gui_enabled"] = enabled
+
+    monkeypatch.setattr(autostart, "set_gui_startup", change)
+    win.navigate(4)
+    assert win.startup.isEnabled() and not win.startup.isChecked()
+    assert "background" in win.startup_note.text()
+    win.startup.click()
+    assert calls == [(True, True)] and win.startup.isChecked()
+    assert not win.startup_note.isVisible()
+    state.update(matches_current=False, gui_enabled=False)
+    win.startup_state()
+    assert not win.startup.isEnabled()

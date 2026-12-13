@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
     QComboBox,
+    QDialog,
     QFileDialog,
     QFrame,
     QHBoxLayout,
@@ -29,6 +30,7 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMessageBox,
     QPlainTextEdit,
+    QProgressBar,
     QSizePolicy,
     QSplitter,
     QStackedWidget,
@@ -1602,6 +1604,148 @@ def _show_existing(lock):
     return False
 
 
+class _GuiHandoff(QDialog):
+    """Keep the UI responsive until a requested graceful stop has a known outcome."""
+
+    def __init__(self, operation):
+        super().__init__()
+        from .bridge_style import strings as tr
+        from .bridge_style import text
+
+        self.report = None
+        self.pending = True
+        self.setWindowTitle("UDB")
+        self.setAttribute(Qt.WidgetAttribute.WA_QuitOnClose, False)
+        self.setWindowFlag(Qt.WindowType.WindowCloseButtonHint, False)
+        self.setMinimumWidth(420)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 24, 24, 24)
+        layout.setSpacing(16)
+        layout.addWidget(
+            text(
+                tr("Opening the full UDB window…", "Đang mở giao diện UDB đầy đủ…"),
+                "Title",
+                True,
+            )
+        )
+        layout.addWidget(
+            text(
+                tr(
+                    "Waiting for the current background session to stop safely.",
+                    "Đang chờ phiên chạy nền hiện tại dừng an toàn.",
+                ),
+                "Muted",
+                True,
+            )
+        )
+        progress = QProgressBar()
+        progress.setRange(0, 0)
+        progress.setTextVisible(False)
+        layout.addWidget(progress)
+        self.worker = Worker(operation)
+        self.worker.signals.done.connect(
+            self.complete, Qt.ConnectionType.QueuedConnection
+        )
+        self.worker.signals.error.connect(
+            self.failed, Qt.ConnectionType.QueuedConnection
+        )
+        QTimer.singleShot(0, lambda: QThreadPool.globalInstance().start(self.worker))
+
+    def complete(self, report):
+        self.report = report
+        self.pending = False
+        self.accept()
+
+    def failed(self, _message):
+        # Child errors may contain paths or other private state.
+        self.complete(None)
+
+    def reject(self):
+        if not self.pending:
+            super().reject()
+
+    def closeEvent(self, event):
+        if self.pending:
+            event.ignore()
+        else:
+            super().closeEvent(event)
+
+
+def _handoff_to_gui(home, lock):
+    """Explicitly replace this profile's headless owner, using its existing stop IPC."""
+    from . import owner_command
+    from .bridge_style import strings as tr
+
+    state = owner_command.headless_state(home)
+    ok, pid, *_ = lock.getLockInfo()
+    if not state or not ok or state.get("pid") != pid:
+        QMessageBox.information(
+            None,
+            "UDB",
+            tr(
+                "The current UDB session could not be verified. "
+                "Check its status, then try opening UDB again.",
+                "Chưa xác minh được phiên UDB hiện tại. "
+                "Hãy kiểm tra trạng thái rồi thử mở UDB lại.",
+            ),
+        )
+        return False
+    choice = QMessageBox()
+    choice.setWindowTitle("UDB")
+    choice.setIcon(QMessageBox.Icon.Question)
+    choice.setText(tr("UDB is running in the background.", "UDB đang chạy nền."))
+    choice.setInformativeText(
+        tr(
+            "Opening the full window restarts the local manager and stops the "
+            "tasks it owns. Your saved reconnect preference stays unchanged.",
+            "Mở giao diện đầy đủ sẽ khởi động lại trình quản lý và dừng các tác vụ "
+            "do trình quản lý này điều hành. "
+            "Tùy chọn tự kết nối đã lưu vẫn được giữ nguyên.",
+        )
+    )
+    open_button = choice.addButton(
+        tr("Open UDB", "Mở UDB"), QMessageBox.ButtonRole.AcceptRole
+    )
+    keep_button = choice.addButton(
+        tr("Keep running", "Tiếp tục chạy nền"), QMessageBox.ButtonRole.RejectRole
+    )
+    choice.setDefaultButton(keep_button)
+    choice.setEscapeButton(keep_button)
+    choice.exec()
+    if choice.clickedButton() is not open_button:
+        return False
+
+    def stop_current():
+        current = owner_command.headless_state(home)
+        if not current or any(
+            current.get(key) != state.get(key) for key in ("instance", "pid")
+        ):
+            raise owner_command.CommandError("The background session changed.")
+        return owner_command.stop(home, owner_command.executable(home), wait=15)
+
+    progress = _GuiHandoff(stop_current)
+    progress.exec()
+    report = progress.report
+    progress.deleteLater()
+    if (
+        isinstance(report, dict)
+        and report.get("manager_running") is False
+        and lock.tryLock(1000)
+    ):
+        return True
+    QMessageBox.warning(
+        None,
+        "UDB",
+        tr(
+            "UDB could not confirm that the background session released the window. "
+            "Check its status, then try opening UDB again.",
+            "UDB chưa xác nhận được phiên chạy nền đã dừng và nhường quyền điều khiển. "
+            "Hãy kiểm tra trạng thái rồi thử mở UDB lại.",
+        ),
+    )
+    return False
+
+
 def run(home: Path, start_cloud=False, screenshot=None):
     if os.name == "nt":
         import ctypes
@@ -1611,10 +1755,15 @@ def run(home: Path, start_cloud=False, screenshot=None):
     from . import autostart
     from .bridge_style import language
     from .core import Agent
+    from .desktop import read_gui_settings
     from .workspace_window import Workspace
 
     fresh = autostart.fresh_profile(home)
     agent = Agent(home)
+    settings = read_gui_settings(agent.state)
+    app.setProperty("motion", settings.get("motion", True))
+    app.setProperty("udb_language", language(settings))
+    apply_theme(app, settings.get("theme", "system"))
     lock = QLockFile(str(agent.state / "manager.lock"))
     lock.setStaleLockTime(30000)
     if not lock.tryLock(50):
@@ -1624,16 +1773,15 @@ def run(home: Path, start_cloud=False, screenshot=None):
             return
         headless = manager_status(agent.state)["mode"] == "headless"
         if headless and not screenshot:
-            from .setup_gui import SetupDialog
-
-            SetupDialog(agent).exec()
+            if not _handoff_to_gui(home, lock):
+                return
         else:
             QMessageBox.information(
                 None,
                 "UDB",
                 "UDB is open in the system tray. UDB đang mở ở khay hệ thống.",
             )
-        return
+            return
     controller = DesktopController(home)
     settings = controller.settings()
     app.setProperty("motion", settings.get("motion", True))

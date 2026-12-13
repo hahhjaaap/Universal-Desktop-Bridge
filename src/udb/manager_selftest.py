@@ -313,3 +313,133 @@ def self_test(preview_dir=None):
         assert QThreadPool.globalInstance().waitForDone(2000)
         app.processEvents()
         ctl.close()
+        _workspace_self_test(app, Path(temp).resolve() / "workspace", captures)
+
+
+def _workspace_self_test(app, home, captures):
+    """Exercise the shipped workspace with isolated state and inert host services."""
+    from unittest.mock import patch
+
+    from PySide6.QtCore import QPoint, QRect, Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QScrollArea
+
+    from .activity import Activity
+    from .desktop import DesktopController
+    from .desktop_control import paused
+    from .ui_theme import apply_theme
+    from .workspace_window import Workspace
+
+    previous = {
+        key: app.property(key)
+        for key in ("udb_language", "motion", "udb_theme_preference")
+    }
+    app.setProperty("udb_language", "en")
+    app.setProperty("motion", False)
+    ctl = DesktopController(home, monitor=False)
+    ctl.save_settings({"language": "en", "theme": "dark", "motion": False})
+    writer = Activity(ctl.agent.home)
+    writer.emit("call", "bridge_status", "workspace-preview")
+    writer.emit("result", "bridge_status", "workspace-preview", "PASS", 12)
+    win = None
+    try:
+        # Reading the host and startup status must not use the owner's profile.
+        # No connection, native host session, grant or startup entry is created.
+        with (
+            patch(
+                "udb.host_client.status",
+                return_value=dict(worker_ready=False, enabled=False, sessions=[]),
+            ),
+            patch(
+                "udb.autostart.status",
+                return_value=dict(supported=False, enabled=False),
+            ),
+        ):
+            win = Workspace(ctl)
+            win.show()
+            app.processEvents()
+            assert win.isVisible() and win.quick_controls is None
+            for locale in ("en", "vi"):
+                win.navigate(4)
+                choice = win.locale_picker.findData(locale)
+                win.locale_picker.setCurrentIndex(choice)
+                win.locale_picker.activated.emit(choice)
+                QTest.qWait(20)
+                assert win.heading.text() == (
+                    "Settings" if locale == "en" else "Cài đặt"
+                )
+                assert ctl.settings()["language"] == locale
+                assert not win.startup.isEnabled() and not win.reconnect.isEnabled()
+                for appearance in ("light", "dark"):
+                    win.navigate(4)
+                    choice = win.appearance.findData(appearance)
+                    win.appearance.setCurrentIndex(choice)
+                    win.appearance.activated.emit(choice)
+                    assert ctl.settings()["theme"] == appearance
+                    assert app.property("udb_theme") == appearance
+                    for width, height in ((720, 500), (1140, 750)):
+                        win.resize(width, height)
+                        QTest.qWait(20)
+                        assert win.width() <= width and win.height() <= height, (
+                            "Workspace grew beyond the requested viewport"
+                        )
+                        for index, button in enumerate(win.nav):
+                            QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+                            QTest.qWait(20)
+                            assert win.stack.currentIndex() == index
+                            assert button.isChecked() and button.accessibleName()
+                            for control in (button, win.quick, win.pause):
+                                assert control.isVisible()
+                                bounds = QRect(
+                                    control.mapTo(win, QPoint(0, 0)), control.size()
+                                )
+                                assert win.rect().contains(bounds), (
+                                    "Workspace control is outside the window",
+                                    locale,
+                                    appearance,
+                                    width,
+                                    index,
+                                    control.text(),
+                                )
+                            page = win.stack.currentWidget()
+                            for scroll in page.findChildren(QScrollArea) + [page]:
+                                if isinstance(scroll, QScrollArea):
+                                    assert (
+                                        scroll.horizontalScrollBar().maximum() == 0
+                                    ), (
+                                        "Workspace page overflows horizontally",
+                                        locale,
+                                        appearance,
+                                        width,
+                                        index,
+                                    )
+                            if captures:
+                                name = f"workspace-{index}-{locale}-{appearance}-{width}.png"
+                                assert win.grab().save(str(captures / name))
+
+            win.open_live()
+            app.processEvents()
+            assert win.live.timer.isActive()
+            assert win.live.timeline.topLevelItemCount() == 2
+            QTest.mouseClick(win.nav[0], Qt.MouseButton.LeftButton)
+            app.processEvents()
+            assert not win.live.timer.isActive()
+            win.pause.setFocus()
+            QTest.keyClick(win.pause, Qt.Key.Key_Space)
+            assert paused(ctl.agent) and win.pause.text() == "Tiếp tục"
+            QTest.keyClick(win.pause, Qt.Key.Key_Space)
+            assert not paused(ctl.agent)
+            assert not (ctl.agent.state / "computer-access.dpapi").exists()
+            assert not (home / "cloud-pairing.json").exists()
+            assert not ctl.children and ctl.host_service is None
+            assert win.close() and ctl.closed.is_set()
+            assert not win.timer.isActive() and not win.live.timer.isActive()
+    finally:
+        if win is not None:
+            win.close()
+            win.deleteLater()
+            app.processEvents()
+        ctl.close()
+        app.setProperty("udb_language", previous["udb_language"])
+        app.setProperty("motion", previous["motion"])
+        apply_theme(app, previous["udb_theme_preference"])

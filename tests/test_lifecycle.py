@@ -528,6 +528,56 @@ def test_agent_refusal_reports_setup_needed_without_retry(controller):
     assert not result["cloud_running"]
 
 
+@pytest.mark.parametrize("cloud", [False, True])
+def test_gui_startup_can_explicitly_convert_only_a_verified_owned_entry(
+    tmp_path, monkeypatch, cloud
+):
+    settings = Settings(tmp_path / "home", tmp_path / "work")
+    registry = Registry()
+    monkeypatch.setattr(autostart, "startup_command", lambda _: "safe-test-command")
+    monkeypatch.setattr(autostart, "installation", lambda: None)
+    settings.home.mkdir()
+    pair = dict(relay="https://staging.example.workers.dev", device_id="a" * 32)
+    (settings.home / "cloud-pairing.json").write_text(json.dumps(pair))
+    state = settings.home / "state"
+    state.mkdir()
+    preference = state / "setup-connection.json"
+    before = b'{"reconnect":false,"synthetic":"preserve"}'
+    preference.write_bytes(before)
+    autostart.write_script(settings, cloud_agent=cloud)
+    name = autostart.identity(settings.home)
+    registry.values[name] = ("safe-test-command", registry.REG_SZ)
+    original = autostart.script_path(settings).read_bytes()
+    with pytest.raises(CommandError, match="preserved"):
+        autostart.set_gui_startup(settings, True, registry)
+    with pytest.raises(CommandError, match="preserved"):
+        autostart.set_gui_startup(settings, False, registry, replace_owned=True)
+    assert autostart.script_path(settings).read_bytes() == original
+    autostart.set_gui_startup(settings, True, registry, replace_owned=True)
+    assert autostart.status(settings, registry)["gui_enabled"]
+    assert preference.read_bytes() == before
+    assert not (state / "computer-access.dpapi").exists()
+    assert registry.values[name] == ("safe-test-command", registry.REG_SZ)
+    autostart.set_gui_startup(settings, False, registry)
+    assert not registry.values
+
+
+def test_gui_startup_conversion_preserves_custom_entry(tmp_path, monkeypatch):
+    settings = Settings(tmp_path / "home", tmp_path / "work")
+    registry = Registry()
+    monkeypatch.setattr(autostart, "startup_command", lambda _: "safe-test-command")
+    monkeypatch.setattr(autostart, "installation", lambda: None)
+    autostart.write_script(settings)
+    helper = autostart.script_path(settings)
+    before = helper.read_bytes()
+    name = autostart.identity(settings.home)
+    registry.values[name] = ("custom-command", registry.REG_SZ)
+    with pytest.raises(CommandError, match="preserved"):
+        autostart.set_gui_startup(settings, True, registry, replace_owned=True)
+    assert registry.values[name][0] == "custom-command"
+    assert helper.read_bytes() == before
+
+
 def test_new_windows_gui_defaults_and_opt_out(tmp_path, monkeypatch):
     settings = Settings(tmp_path / "home", tmp_path / "work")
     registry = Registry()

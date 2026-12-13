@@ -282,7 +282,8 @@ def language(settings):
 
 
 def strings(en, vn):
-    return vn if QApplication.instance().property("udb_language") == "vi" else en
+    # Legacy windows use Vietnamese until the entry point loads a saved language.
+    return en if QApplication.instance().property("udb_language") == "en" else vn
 
 
 class Picker(QComboBox):

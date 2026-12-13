@@ -206,14 +206,21 @@ def enable_new_gui(settings, backend=None):
     set_gui_startup(settings, True, backend)
 
 
-def set_gui_startup(settings, enabled, backend=None):
-    """Manage only the exact GUI entry this wizard owns. No credentials in HKCU."""
+def set_gui_startup(settings, enabled, backend=None, *, replace_owned=False):
+    """Manage a verified entry; converting an older entry requires a local opt-in."""
     if backend is None:
         import winreg as backend
 
     current = status(settings, backend)
     if current["enabled"]:
-        if not current["matches_current"] or not current.get("gui_enabled"):
+        if not current["matches_current"]:
+            raise CommandError("Existing Windows startup entry preserved.")
+        if not current.get("gui_enabled"):
+            if enabled and replace_owned:
+                # The verified Run value already points at this helper. Keep
+                # connection preferences intact; the GUI reads them on launch.
+                write_script(settings, gui=True)
+                return
             raise CommandError("Existing Windows startup entry preserved.")
         if not enabled:
             _disable(settings, backend)

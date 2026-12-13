@@ -73,6 +73,18 @@ def event_title(event):
     )
 
 
+def event_hint(event):
+    return tr_text(
+        {
+            "CALLING": "Waiting for a result",
+            "PASS": "Result returned",
+            "ERROR": "Needs review",
+            "RUNNING": "Background job started",
+        }.get(event_status(event), "Unconfirmed"),
+        event_state(event),
+    )
+
+
 def render_timeline(tree, events):
     tree.clear()
     theme = current_theme()
@@ -86,7 +98,7 @@ def render_timeline(tree, events):
         item = QTreeWidgetItem(
             [clock, event_title(event), status, duration, event.get("call_id", "")]
         )
-        item.setToolTip(2, tr_text(status, event_state(event)))
+        item.setToolTip(2, event_hint(event))
         if status == "PASS":
             item.setBackground(2, QBrush(QColor(theme.success_bg)))
         elif status in colors:

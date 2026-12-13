@@ -181,6 +181,8 @@ class Workspace(QMainWindow):
         self.cut = Button(
             tr("Disconnect", "Ngắt kết nối"), "launch", self.toggle_connection
         )
+        self.cut.setAccessibleName(self.cut.text())
+        self.cut.setToolTip(self.cut.text())
         self.pause = Button("", "pause", self.toggle_pause, "Alert")
         self.body.addLayout(line(self.heading, None, self.quick, self.cut, self.pause))
         self.notice = text("", "Note", True)
@@ -219,7 +221,7 @@ class Workspace(QMainWindow):
         recent, items = card(gap=13)
         items.addLayout(
             line(
-                text(tr("Recent activity", "Hoạt động gần đây"), "Title"),
+                text(tr("Recent activity", "Hoạt động gần đây"), "Title", True),
                 None,
                 Button(tr("Open Live", "Xem Live"), "out", self.open_live, "Link"),
             )
@@ -324,12 +326,17 @@ class Workspace(QMainWindow):
         )
         self.device_connect = Button("", "link", self.toggle_connection, "Primary")
         self.setup_button = Button(tr("Setup", "Thiết lập"), "", self.cloud_pair)
-        body.addLayout(line(self.device_connect, self.verify, self.setup_button, None))
+        self.device_actions = line(
+            self.device_connect, self.verify, self.setup_button, None
+        )
+        body.addLayout(self.device_actions)
         self.evidence = text("", "Fine", True)
         body.addWidget(self.evidence)
         layout.addWidget(panel)
         panel, body = card(gap=14)
-        body.addWidget(text(tr("Your ChatGPT connection", "Kết nối ChatGPT"), "Title"))
+        body.addWidget(
+            text(tr("Your ChatGPT connection", "Kết nối ChatGPT"), "Title", True)
+        )
         self.fleet_info = text("", "Muted", True)
         body.addWidget(self.fleet_info)
         self.copy = Button(
@@ -355,7 +362,7 @@ class Workspace(QMainWindow):
         body.addLayout(
             line(
                 Glyph("shield", 21, tile=True),
-                text(tr("Full computer access", "Toàn quyền máy tính"), "Title"),
+                text(tr("Full computer access", "Toàn quyền máy tính"), "Title", True),
                 None,
                 self.grant_state,
             )
@@ -490,7 +497,7 @@ class Workspace(QMainWindow):
         layout.addWidget(self.startup_note)
         layout.addLayout(
             line(
-                text("Universal Desktop Bridge   ·   " + VERSION, "Fine"),
+                text("Universal Desktop Bridge   ·   " + VERSION, "Fine", True),
                 None,
                 Button(
                     tr("Advanced tools", "Công cụ nâng cao"),
@@ -521,9 +528,16 @@ class Workspace(QMainWindow):
         self.side_info.setVisible(not compact)
         self.quick.setText("" if compact else tr("Quick controls", "Thao tác nhanh"))
         self.quick.setToolTip(tr("Quick controls", "Thao tác nhanh"))
+        self.cut.setText("" if compact else tr("Disconnect", "Ngắt kết nối"))
+        content_width = self.width() - self.rail.width() - 2 * margin
         self.pair_cards.setDirection(
             QBoxLayout.Direction.TopToBottom
-            if self.width() < 910
+            if content_width < 800
+            else QBoxLayout.Direction.LeftToRight
+        )
+        self.device_actions.setDirection(
+            QBoxLayout.Direction.TopToBottom
+            if content_width < 650
             else QBoxLayout.Direction.LeftToRight
         )
 
@@ -539,14 +553,25 @@ class Workspace(QMainWindow):
 
     def preference(self, key, value):
         prefs = self.controller.settings()
+        app = QApplication.instance()
+        previous = {
+            "theme": normalize_preference(prefs.get("theme")),
+            "language": prefs.get("language", app.property("udb_language")),
+            "motion": prefs.get("motion", app.property("motion")),
+        }[key]
         prefs.setdefault("motion", True)
         prefs[key] = value
         try:
             self.controller.save_settings(prefs)
         except Exception:
+            if key == "motion":
+                self.motion.setChecked(previous is not False)
+            else:
+                picker = self.appearance if key == "theme" else self.locale_picker
+                picker.setCurrentIndex(picker.findData(previous))
             self.warn()
             return
-        app = QApplication.instance()
+        self.notice.hide()
         if key == "theme":
             apply_theme(app, value)
             self._update_window_chrome()
@@ -557,6 +582,8 @@ class Workspace(QMainWindow):
             app.setProperty("motion", value)
 
     def translate(self):
+        if self._closing:
+            return
         self.diagnostics = None
         self.build(self.stack.currentIndex())
         if self.quick_controls:
@@ -566,13 +593,18 @@ class Workspace(QMainWindow):
     def startup_state(self):
         try:
             data = autostart.status(self.settings)
-            owned = data.get("gui_enabled") and data["matches_current"]
-            self.startup.setChecked(bool(owned))
+            owned = data.get("matches_current")
+            self.startup.setChecked(bool(owned and data.get("gui_enabled")))
             self.startup.setEnabled(
                 bool(data["supported"] and (not data["enabled"] or owned))
             )
             note = (
-                ""
+                tr(
+                    "UDB currently starts in the background. Turn this on to open the full window. Automatic connection follows the preference below.",
+                    "UDB đang khởi động ở chế độ nền. Bật mục này để mở cửa sổ đầy đủ. Tự kết nối được điều khiển bởi tùy chọn bên dưới.",
+                )
+                if owned and not data.get("gui_enabled")
+                else ""
                 if self.startup.isEnabled()
                 else tr(
                     "Windows startup is unavailable or managed by an existing entry.",
@@ -590,7 +622,7 @@ class Workspace(QMainWindow):
 
     def change_startup(self, value):
         try:
-            autostart.set_gui_startup(self.settings, value)
+            autostart.set_gui_startup(self.settings, value, replace_owned=value)
         except Exception:
             self.warn()
         self.startup_state()
@@ -1033,6 +1065,7 @@ class Workspace(QMainWindow):
             self.copy.setText(tr("Copied", "Đã sao chép"))
             QTimer.singleShot(
                 1400,
+                self,
                 lambda: self.copy.setText(
                     tr("Copy MCP address", "Sao chép địa chỉ MCP")
                 ),

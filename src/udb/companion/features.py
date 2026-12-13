@@ -9,6 +9,8 @@ from udb.companion.documents import Documents
 from udb.companion.system_processes import ProcessCatalog
 from udb.protocol import result
 
+from .tool_schema import INTEGER, B, S, schema
+
 
 class Features:
     def __init__(self, rt):
@@ -96,22 +98,6 @@ class Features:
         raise ValueError("Unknown feature")
 
 
-def schema(name, description, properties, required=()):
-    return dict(
-        name=name,
-        description=description,
-        inputSchema=dict(
-            type="object",
-            properties=properties,
-            required=list(required),
-            additionalProperties=False,
-        ),
-    )
-
-
-S = {"type": "string"}
-INTEGER = {"type": "integer"}
-B = {"type": "boolean"}
 TOOLS = [
     schema(
         "terminal_interact",

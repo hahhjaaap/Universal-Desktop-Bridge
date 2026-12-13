@@ -435,21 +435,12 @@ class HostService:
                 if not hasattr(self, "batches"):
                     self.batches = BatchRunner()
                 return self.batches.run(self, obj, args)
-            if action in {
-                "capture_start",
-                "capture_stop",
-                "capture_status",
-                "cached_screenshot",
-            }:
+            if action in {"capture_start", "cached_screenshot"}:
                 if not hasattr(self, "captures"):
                     self.captures = CaptureCache()
                 sid, tab = args.get("session_id"), args.get("tab_id", "")
                 if action == "capture_start":
                     return self.captures.start(self, sid, tab)
-                if action == "capture_stop":
-                    return self.captures.stop(sid, tab)
-                if action == "capture_status":
-                    return self.captures.status(sid, tab)
                 return self.captures.get(sid, tab, args.get("max_age_ms", 3000))
             if action in {"upload", "download"}:
                 return self._browser_transfer(obj, args)

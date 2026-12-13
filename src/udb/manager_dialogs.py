@@ -10,7 +10,7 @@ import json
 import time
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QThreadPool, QTimer
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -350,9 +350,7 @@ class ApprovalDialog(QDialog):
         self.worker = Worker(
             lambda: self.agent.decide_local(self.request["id"], approve)
         )
-        self.worker.signals.done.connect(self.completed)
-        self.worker.signals.error.connect(self.failed)
-        QThreadPool.globalInstance().start(self.worker)
+        self.worker.start(self.completed, self.failed)
 
     def completed(self, result):
         if result and result.get("error"):

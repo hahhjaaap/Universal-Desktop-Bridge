@@ -3,7 +3,7 @@
 import html
 import time
 
-from PySide6.QtCore import Qt, QThreadPool
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QApplication,
@@ -270,9 +270,7 @@ class QuickControls(QDialog):
             )
             self.render_activity()
 
-        worker.signals.done.connect(done, Qt.ConnectionType.QueuedConnection)
-        worker.signals.error.connect(failed, Qt.ConnectionType.QueuedConnection)
-        QThreadPool.globalInstance().start(worker)
+        worker.start(done, failed)
 
     def render_activity(self):
         title, detail, tone = summary(self.events)

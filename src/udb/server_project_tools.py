@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from mcp.types import ToolAnnotations
+from .server_results import mutation
 
 
 def register_project_tools(mcp, agent, read, propose):
@@ -58,14 +58,7 @@ def register_project_tools(mcp, agent, read, propose):
         """Request Python or PowerShell execution/tests in Windows Sandbox on a source snapshot. No network or host data access. Owner grants Sandbox autonomy locally, or approves each request."""
         return agent.propose_job(project, language, script, timeout_seconds)
 
-    @mcp.tool(
-        annotations=ToolAnnotations(
-            readOnlyHint=False,
-            destructiveHint=False,
-            idempotentHint=False,
-            openWorldHint=True,
-        )
-    )
+    @mcp.tool(annotations=mutation(external=True))
     def propose_media_download(url: str, filename: str = "video.mp4") -> dict:
         """Request HTTPS allowlisted HLS download to Downloads as MP4. If the Windows owner enabled media autonomy, queue and run without per-video approval; otherwise require local review. No arbitrary host shell or overwrites. Poll get_request_status."""
         from .media import propose

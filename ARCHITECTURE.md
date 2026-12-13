@@ -1,6 +1,6 @@
 # UDB architecture and module ownership
 
-> **Source baseline:** UDB 0.13.0. Verify the installed Windows build and deployed Worker independently. See [version matrix](docs/current-version.md).
+> **Source baseline:** UDB 0.17.0. Verify the installed Windows build and deployed Worker independently. See [version matrix](docs/current-version.md).
 
 UDB has **one canonical Python implementation** under `src/udb/`.
 The source checkout, installed wheel and frozen Windows executable use the
@@ -84,7 +84,10 @@ provision new peers or replace Cloudflare Account Fleet.
 
 ## Desktop and isolation
 
-- `udb.manager`: Qt MainWindow composition, event/lifecycle handling.
+- `udb.workspace_window.Workspace` is the primary Orbit window. `udb.manager`
+  starts the application, verifies the GUI lease and provides the advanced window.
+- `udb.desktop_window.DesktopWindow` shares navigation, worker signal handling,
+  setup, local controls, settings and shutdown between these two views.
 - `udb.manager_host`: assistant page composition and local owner-only browser,
   pause and background-session controls.
 - `udb.manager_dialogs`: local source browser, connection settings, and
@@ -107,7 +110,7 @@ provision new peers or replace Cloudflare Account Fleet.
   routes; appearance selector lives under Connection & Settings. This changes
   only local GUI state, not project access or owner authorization.
 - `udb.desktop.DesktopController.save_settings`: atomically persists only
-  allow-listed GUI settings (`motion`, `autoconnect`, `theme`).
+  allow-listed GUI settings (`motion`, `autoconnect`, `theme`, `language`).
   Appearance changes cannot write credentials or issue grants.
 - `udb.companion.jobs`: cancellation, task status and checkpoint lifecycle.
 - `udb.companion.search`: search controller plus isolated worker entrypoint;
@@ -176,11 +179,11 @@ provision new peers or replace Cloudflare Account Fleet.
 
 ## GUI state versus security state
 
-Orbit Desktop is the 0.17 default local workspace. The five pages share
-the DesktopController in desktop.py; workspace_window.py, bridge_style.py
-and ui_theme.py provide navigation, presentation and settings. Quick Controls,
-setup_gui.py and the retained advanced manager use the same local owner
-runtime rather than creating parallel managers.
+Orbit, Quick Controls, setup and the advanced window share one
+`DesktopController`. Its busy flag prevents a second foreground job from
+starting in another view. Preference changes are saved once and mirrored
+with Qt signals blocked. Dashboard refresh counts unexpired approval requests
+without loading their payloads. Only the local approval flow resolves requests.
 
 Settings persist allow-listed language, appearance, motion and reconnect
 preferences; failed writes restore the saved choice. autostart.py manages
@@ -203,7 +206,9 @@ or all remote requests. See [desktop GUI guide](docs/gui-user-guide.md).
 ## Where new code belongs
 
 1. Define the public schema in the appropriate companion schema/feature/
-   extension module or in the native core server.
+   extension module or in the native core server. Use `companion.tool_schema`
+   for strict legacy definitions. The annotations in `udb.server_results`
+   describe mutation behavior to clients. They never authorize a call.
 2. Add its handler to `companion.dispatch.NATIVE_HANDLERS`, or to the
    corresponding extension/feature registry. Avoid new dispatch branches in
    `Runtime`.

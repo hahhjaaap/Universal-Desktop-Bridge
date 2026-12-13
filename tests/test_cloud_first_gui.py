@@ -14,21 +14,10 @@ from udb.manager import MainWindow
 from udb.manager_dialogs import ConnectionDialog
 
 
-def test_paired_cloud_routes_main_connect_action_to_cloud_agent(tmp_path):
-    home = tmp_path / "home"
-    home.mkdir()
-    (home / "cloud-pairing.json").write_text("{}", encoding="utf-8")
-    called = []
-    view = SimpleNamespace(
-        agent=SimpleNamespace(home=home),
-        toggle_cloud=lambda: called.append("cloud"),
-        cloud_pair=lambda: called.append("pair"),
-    )
-    MainWindow.toggle_connection(view)
-    assert called == ["cloud"]
-
-
-def test_unpaired_owner_opens_cloudflare_pairing(tmp_path):
+@pytest.mark.parametrize(("paired", "route"), [(True, "cloud"), (False, "pair")])
+def test_cloud_connection_routes_by_pairing(tmp_path, paired, route):
+    if paired:
+        (tmp_path / "cloud-pairing.json").write_text("{}", encoding="utf-8")
     called = []
     view = SimpleNamespace(
         agent=SimpleNamespace(home=tmp_path),
@@ -36,7 +25,7 @@ def test_unpaired_owner_opens_cloudflare_pairing(tmp_path):
         cloud_pair=lambda: called.append("pair"),
     )
     MainWindow.toggle_connection(view)
-    assert called == ["pair"]
+    assert called == [route]
 
 
 def test_paired_cloud_dialog_never_requests_or_overwrites_tunnel_key(tmp_path):

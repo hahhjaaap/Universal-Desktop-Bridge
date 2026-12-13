@@ -12,7 +12,6 @@ from pathlib import Path
 from PySide6.QtCore import (
     QLockFile,
     Qt,
-    QThreadPool,
     QTimer,
 )
 from PySide6.QtGui import QFont, QKeySequence, QShortcut
@@ -27,7 +26,6 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QInputDialog,
     QLineEdit,
-    QMainWindow,
     QMessageBox,
     QPlainTextEdit,
     QProgressBar,
@@ -47,6 +45,7 @@ from .activity_presenter import ActivityFeed
 from .build_identity import display_identity
 from .core import reject_links
 from .desktop import DesktopController
+from .desktop_window import DesktopWindow
 from .manager_dialogs import ApprovalDialog, ConnectionDialog, SourceDialog
 from .manager_host import ManagerHostMixin
 from .manager_refresh import ManagerRefreshMixin
@@ -63,20 +62,15 @@ from .manager_widgets import (
     panel,
     row,
 )
-from .ui_theme import apply_theme, current_theme, normalize_preference
+from .ui_theme import apply_theme, normalize_preference
 
 # Personal plugin IDs do not exist in every user's ChatGPT account.
 PLUGIN_URL = "https://chatgpt.com/plugins"
 
 
-class MainWindow(ManagerHostMixin, ManagerRefreshMixin, QMainWindow):
+class MainWindow(ManagerHostMixin, ManagerRefreshMixin, DesktopWindow):
     def __init__(self, home, controller=None):
-        super().__init__()
-        self.controller = controller or DesktopController(Path(home))
-        self.agent = self.controller.agent
-        self.busy = False
-        self.worker = None
-        self.workers = []
+        super().__init__(controller or DesktopController(Path(home)))
         self.pending_rows = {}
         self.selected_project = None
         self.last_signature = None
@@ -85,7 +79,6 @@ class MainWindow(ManagerHostMixin, ManagerRefreshMixin, QMainWindow):
         self.connection_signature = None
         self.activity_feed = ActivityFeed(self.agent.home, retain_transitions=True)
         self.activity_signature = None
-        self._closing = False
         self._last_project_auth_check = 0.0
         self.setWindowTitle("Universal Desktop Bridge · " + display_identity())
         self.resize(1220, 820)
@@ -121,24 +114,16 @@ class MainWindow(ManagerHostMixin, ManagerRefreshMixin, QMainWindow):
         nav.addWidget(self.sidebar_toggle)
         nav.addSpacing(12)
         self.nav_buttons = []
-        self.nav_names = (
-            "Dự án",
-            "Quyền AI",
-            "Tiến trình",
-            "Bảo vệ",
-            "Kết nối",
-            "Máy tính",
+        pages = (
+            ("Dự án", "projects", self.build_dashboard),
+            ("Quyền AI", "review", self.build_approvals),
+            ("Tiến trình", "activity", self.build_jobs),
+            ("Bảo vệ", "shield", self.build_protection),
+            ("Kết nối", "settings", self.build_connection),
+            ("Máy tính", "cursor", self.build_host),
         )
-        for i, (text, glyph) in enumerate(
-            (
-                ("Dự án", "projects"),
-                ("Quyền AI", "review"),
-                ("Tiến trình", "activity"),
-                ("Bảo vệ", "shield"),
-                ("Kết nối", "settings"),
-                ("Máy tính", "cursor"),
-            )
-        ):
+        self.nav_names = tuple(title for title, _, _ in pages)
+        for i, (text, glyph, _) in enumerate(pages):
             btn = MotionButton(text, glyph, "nav")
             btn.setMinimumHeight(44)
             btn.setToolTip(text)
@@ -188,13 +173,9 @@ class MainWindow(ManagerHostMixin, ManagerRefreshMixin, QMainWindow):
         content_column.addWidget(header)
         content_column.addWidget(self.stack, 1)
         body.addLayout(content_column, 1)
-        self.dashboard = self.build_dashboard()
-        self.stack.addWidget(self.dashboard)
-        self.stack.addWidget(self.build_approvals())
-        self.stack.addWidget(self.build_jobs())
-        self.stack.addWidget(self.build_protection())
-        self.stack.addWidget(self.build_connection())
-        self.stack.addWidget(self.build_host())
+        for _, _, build in pages:
+            self.stack.addWidget(build())
+        self.dashboard = self.stack.widget(0)
         foot = QFrame()
         foot.setObjectName("Footer")
         fl = QHBoxLayout(foot)
@@ -211,20 +192,9 @@ class MainWindow(ManagerHostMixin, ManagerRefreshMixin, QMainWindow):
         outer.addWidget(foot)
         # Keep stacked pages opaque. A graphics effect on the entire stack can
         # retain stale page pixels on Windows when pages change or resize.
-        self.timer = QTimer(self)
-        self.timer.timeout.connect(self.refresh)
         self.timer.start(1500)
-        self.navigation_shortcuts = []
-        for index in range(6):
-            shortcut = QShortcut(QKeySequence(f"Ctrl+{index + 1}"), self)
-            shortcut.activated.connect(lambda index=index: self.navigate(index))
-            self.navigation_shortcuts.append(shortcut)
-        job_search_shortcut = QShortcut(QKeySequence("Ctrl+Shift+F"), self)
-        job_search_shortcut.activated.connect(self.focus_job_search)
-        self.navigation_shortcuts.append(job_search_shortcut)
-        live_shortcut = QShortcut(QKeySequence("Ctrl+Shift+L"), self)
-        live_shortcut.activated.connect(self.open_live)
-        self.navigation_shortcuts.append(live_shortcut)
+        self.shortcuts()
+        QShortcut(QKeySequence("Ctrl+Shift+F"), self, activated=self.focus_job_search)
         self.navigate(5)
         self.refresh()
 
@@ -787,7 +757,12 @@ class MainWindow(ManagerHostMixin, ManagerRefreshMixin, QMainWindow):
         self.reduce_motion.setChecked(
             self.controller.settings().get("motion", True) is False
         )
-        self.reduce_motion.toggled.connect(self.change_motion)
+        self.pickers = {"theme": self.theme_picker}
+        self.motion = self.reduce_motion
+        self.reduced_motion = True
+        self.reduce_motion.toggled.connect(
+            lambda reduced: self.preference("motion", not reduced)
+        )
         al.addWidget(self.reduce_motion)
         lay.addWidget(appearance)
         lay.addStretch()
@@ -797,59 +772,20 @@ class MainWindow(ManagerHostMixin, ManagerRefreshMixin, QMainWindow):
         choice = self.theme_picker.itemData(index)
         if choice not in ("system", "light", "dark"):
             return
-        settings = self.controller.settings()
-        previous = normalize_preference(settings.get("theme"))
-        if choice == previous:
-            return
-        try:
-            self.controller.save_settings(
-                {
-                    "motion": settings.get("motion", True),
-                    "autoconnect": settings.get("autoconnect", False),
-                    "theme": choice,
-                }
-            )
-        except Exception:
-            self.theme_picker.blockSignals(True)
-            self.theme_picker.setCurrentIndex(self.theme_picker.findData(previous))
-            self.theme_picker.blockSignals(False)
-            QMessageBox.warning(
-                self,
-                "Không lưu được giao diện",
-                "Không thể lưu thay đổi giao diện. Cài đặt trước đó được giữ nguyên.",
-            )
-            return
-        apply_theme(QApplication.instance(), choice)
-        self.activity_signature = None
-        self._update_window_chrome()
-        self.refresh()
+        self.preference("theme", choice)
 
-    def change_motion(self, reduce_motion):
-        settings = self.controller.settings()
-        previous_motion = settings.get("motion", True) is not False
-        desired_motion = not bool(reduce_motion)
-        if desired_motion == previous_motion:
-            QApplication.instance().setProperty("motion", desired_motion)
-            return
-        try:
-            self.controller.save_settings(
-                {
-                    "motion": desired_motion,
-                    "autoconnect": settings.get("autoconnect", False),
-                    "theme": normalize_preference(settings.get("theme")),
-                }
-            )
-        except Exception:
-            self.reduce_motion.blockSignals(True)
-            self.reduce_motion.setChecked(not previous_motion)
-            self.reduce_motion.blockSignals(False)
-            QMessageBox.warning(
-                self,
-                "Không lưu được chuyển động",
-                "Cài đặt chuyển động trước đó được giữ nguyên.",
-            )
-            return
-        QApplication.instance().setProperty("motion", desired_motion)
+    def preference_error(self):
+        QMessageBox.warning(
+            self,
+            "Không lưu được giao diện",
+            "Không thể lưu thay đổi. Cài đặt trước đó được giữ nguyên.",
+        )
+
+    def sync_preference(self, key, value):
+        super().sync_preference(key, value)
+        if key == "theme":
+            self.activity_signature = None
+            self.refresh()
 
     def toggle_sidebar(self):
         self._sidebar_compact = not self._sidebar_compact
@@ -958,15 +894,9 @@ class MainWindow(ManagerHostMixin, ManagerRefreshMixin, QMainWindow):
         self.stack.currentWidget().update()
 
     def open_quick_controls(self):
-        if hasattr(self, "workspace"):
-            self.workspace.show_quick()
-            return
-        from .manager_quick import QuickControls
-
-        if not getattr(self, "quick_controls", None):
-            self.quick_controls = QuickControls(self)
-        self.quick_controls.show_panel()
-        self.hide()
+        self.show_quick()
+        if not self.workspace:
+            self.hide()
 
     def guarded(self, fn):
         try:
@@ -974,10 +904,7 @@ class MainWindow(ManagerHostMixin, ManagerRefreshMixin, QMainWindow):
         except Exception as e:
             QMessageBox.warning(self, "Bridge · không thực hiện được", str(e))
 
-    def run_background(self, fn, done=None):
-        if self.busy:
-            return
-        self.busy = True
+    def operation_started(self):
         self.connect_button.setEnabled(False)
         self.configure_button.setEnabled(False)
         self.status_label.setText("●  Đang xử lý…")
@@ -991,25 +918,6 @@ class MainWindow(ManagerHostMixin, ManagerRefreshMixin, QMainWindow):
         if getattr(self, "quick_controls", None):
             self.quick_controls.sync()
         self.band.flash()
-        worker = Worker(fn)
-        self.workers.append(worker)
-
-        def complete(result):
-            self.busy = False
-            self.configure_button.setEnabled(True)
-            self.refresh()
-            if done:
-                done(result)
-            if worker in self.workers:
-                self.workers.remove(worker)
-
-        def failed(message):
-            complete(None)
-            QMessageBox.warning(self, "Không thực hiện được", message)
-
-        worker.signals.done.connect(complete, Qt.ConnectionType.QueuedConnection)
-        worker.signals.error.connect(failed, Qt.ConnectionType.QueuedConnection)
-        QThreadPool.globalInstance().start(worker)
 
     def toggle_connection(self):
         pairing = self.agent.home / "cloud-pairing.json"
@@ -1086,15 +994,6 @@ class MainWindow(ManagerHostMixin, ManagerRefreshMixin, QMainWindow):
 
         permissions(self.agent, self, vi=True)
         self.refresh()
-
-    def cloud_pair(self):
-        from .setup_gui import SetupDialog
-
-        if not self.busy:
-            dialog = SetupDialog(self.agent, self.controller, self)
-            dialog.exec()
-            dialog.deleteLater()
-            self.refresh()
 
     def invite_pair(self):
         if self.busy:
@@ -1506,66 +1405,31 @@ class MainWindow(ManagerHostMixin, ManagerRefreshMixin, QMainWindow):
                 "Hãy mở liên kết này trong trình duyệt:\n" + url,
             )
 
-    def _update_window_chrome(self):
-        if os.name == "nt":
-            try:
-                import ctypes
-
-                value = ctypes.c_int(1 if current_theme().name == "dark" else 0)
-                ctypes.windll.dwmapi.DwmSetWindowAttribute(
-                    int(self.winId()), 20, ctypes.byref(value), ctypes.sizeof(value)
-                )
-            except Exception:
-                pass  # DWM styling is cosmetic and must never block the UI.
-
-    def showEvent(self, event):
-        super().showEvent(event)
-        self._update_window_chrome()
-
-    def closeEvent(self, event):
-        if hasattr(self, "workspace"):
-            self.timer.stop()
-            self.hide()
-            self.workspace.refresh()
-            event.ignore()
-            return
-        if getattr(self, "_keep_in_tray", False) and not getattr(
-            self, "_quit_requested", False
-        ):
-            self.hide()
-            event.ignore()
-            return
-        if self.busy:
-            event.ignore()
-            return
-        if not self._closing:
-            self._closing = True
-            self.timer.stop()
-            try:
-                self.controller.close()
-            except Exception as exc:
-                self._closing = False
-                self.timer.start(1500)
-                event.ignore()
-                QMessageBox.warning(self, "Chưa thể đóng UDB", str(exc))
-                return
-        if getattr(self, "quick_controls", None):
-            self.quick_controls.hide()
-            if self.quick_controls.tray:
-                self.quick_controls.tray.hide()
-        event.accept()
-
 
 def make_app():
     app = QApplication.instance() or QApplication(sys.argv[:1])
     app.setApplicationName("Universal Desktop Bridge")
     app.setOrganizationName("UniversalDesktopBridge")
-    app.setStyle(QStyleFactory.create("Fusion"))
-    app.setFont(QFont("Segoe UI", 10))
+    if not app.property("udb_initialized"):
+        app.setStyle(QStyleFactory.create("Fusion"))
+        app.setFont(QFont("Segoe UI", 10))
+        app.setProperty("udb_initialized", True)
     app.setProperty("motion", True)
     # Deterministic default for synthetic Qt tests; run() applies user settings.
     apply_theme(app, "dark")
     return app
+
+
+def _lock_owner(lock):
+    # PySide returns (pid, host, app) or a tuple prefixed with a success bool.
+    info = lock.getLockInfo()
+    if not info:
+        return None
+    if len(info) == 4 and info[0] is True:
+        info = info[1:]
+    if len(info) == 3 and type(info[0]) is int and info[0] > 0:
+        return info[0]
+    return None
 
 
 def _show_existing(lock):
@@ -1577,8 +1441,8 @@ def _show_existing(lock):
         import win32gui
         import win32process
 
-        ok, pid, *_ = lock.getLockInfo()
-        if not ok:
+        pid = _lock_owner(lock)
+        if pid is None:
             return False
         found = []
 
@@ -1643,13 +1507,7 @@ class _GuiHandoff(QDialog):
         progress.setTextVisible(False)
         layout.addWidget(progress)
         self.worker = Worker(operation)
-        self.worker.signals.done.connect(
-            self.complete, Qt.ConnectionType.QueuedConnection
-        )
-        self.worker.signals.error.connect(
-            self.failed, Qt.ConnectionType.QueuedConnection
-        )
-        QTimer.singleShot(0, lambda: QThreadPool.globalInstance().start(self.worker))
+        QTimer.singleShot(0, lambda: self.worker.start(self.complete, self.failed))
 
     def complete(self, report):
         self.report = report
@@ -1677,8 +1535,8 @@ def _handoff_to_gui(home, lock):
     from .bridge_style import strings as tr
 
     state = owner_command.headless_state(home)
-    ok, pid, *_ = lock.getLockInfo()
-    if not state or not ok or state.get("pid") != pid:
+    pid = _lock_owner(lock)
+    if not state or pid is None or state.get("pid") != pid:
         QMessageBox.information(
             None,
             "UDB",
@@ -1754,24 +1612,26 @@ def run(home: Path, start_cloud=False, screenshot=None):
     app = make_app()
     from . import autostart
     from .bridge_style import language
-    from .core import Agent
+    from .core import prepare_state
     from .desktop import read_gui_settings
     from .workspace_window import Workspace
 
+    def present(settings):
+        app.setProperty("motion", settings.get("motion", True))
+        app.setProperty("udb_language", language(settings))
+        apply_theme(app, settings.get("theme", "system"))
+
     fresh = autostart.fresh_profile(home)
-    agent = Agent(home)
-    settings = read_gui_settings(agent.state)
-    app.setProperty("motion", settings.get("motion", True))
-    app.setProperty("udb_language", language(settings))
-    apply_theme(app, settings.get("theme", "system"))
-    lock = QLockFile(str(agent.state / "manager.lock"))
+    state = prepare_state(home)
+    lock = QLockFile(str(state / "manager.lock"))
     lock.setStaleLockTime(30000)
     if not lock.tryLock(50):
         from .headless import manager_status
 
         if not screenshot and _show_existing(lock):
             return
-        headless = manager_status(agent.state)["mode"] == "headless"
+        present(read_gui_settings(state))
+        headless = manager_status(state)["mode"] == "headless"
         if headless and not screenshot:
             if not _handoff_to_gui(home, lock):
                 return
@@ -1783,10 +1643,7 @@ def run(home: Path, start_cloud=False, screenshot=None):
             )
             return
     controller = DesktopController(home)
-    settings = controller.settings()
-    app.setProperty("motion", settings.get("motion", True))
-    app.setProperty("udb_language", language(settings))
-    apply_theme(app, settings.get("theme", "system"))
+    present(controller.settings())
     controller.start_host()
     window = Workspace(controller)
     from .manager_quick import QuickControls

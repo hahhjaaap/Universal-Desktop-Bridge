@@ -185,13 +185,20 @@ def diff_preview(
     return "".join(parts)
 
 
+def prepare_state(home):
+    """Validate the profile before taking a GUI lease or opening its database."""
+    home = home.absolute()
+    state = home / "state"
+    reject_links(home)
+    reject_links(state)
+    state.mkdir(parents=True, exist_ok=True)
+    return state
+
+
 class Agent(AutonomyMixin):
     def __init__(self, home: Path):
         self.home = home.absolute()
-        self.state = self.home / "state"
-        reject_links(self.home)
-        reject_links(self.state)
-        self.state.mkdir(parents=True, exist_ok=True)
+        self.state = prepare_state(self.home)
         self.lock = threading.RLock()
         self.db = self.state / "agent.sqlite3"
         with self.connect() as c:
@@ -674,7 +681,7 @@ class Agent(AutonomyMixin):
             self, project, task, duration_seconds, owner_initiated=owner_initiated
         )
 
-    def pending_local(self):
+    def pending_local(self, *, count_only=False):
         with self.connect() as c:
             cutoff = time.time() - 600
             # Idle GUI polls must not acquire a SQLite writer lock. Expiry is
@@ -688,6 +695,10 @@ class Agent(AutonomyMixin):
                     "UPDATE requests SET status='expired' WHERE status IN ('pending','queued_sandbox','queued_media') AND created<?",
                     (cutoff,),
                 )
+            if count_only:
+                return c.execute(
+                    "SELECT count(*) FROM requests WHERE status='pending'"
+                ).fetchone()[0]
             return [
                 dict(r)
                 for r in c.execute(

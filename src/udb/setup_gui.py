@@ -9,7 +9,7 @@ import webbrowser
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit
 
-from PySide6.QtCore import QLocale, Qt, QThreadPool, Signal
+from PySide6.QtCore import QLocale, Qt, Signal
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -544,11 +544,8 @@ class SetupDialog(QDialog):
             self.changed.emit,
         )
         self.worker = Worker(lambda: _run(settings, controller, stop, emit))
-        self.worker.signals.done.connect(
-            self.complete, Qt.ConnectionType.QueuedConnection
-        )
         self.update_step("inspect", {})
-        QThreadPool.globalInstance().start(self.worker)
+        self.worker.start(self.complete, lambda _: self.complete("repair"))
 
     def complete(self, result):
         self.worker = None

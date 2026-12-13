@@ -255,6 +255,15 @@ class Governor:
         )
 
 
+def require_desktop_capacity(status, action):
+    from .windows_actions import READ_ACTIONS
+
+    if action in READ_ACTIONS:
+        require_light_capacity(status)
+    else:
+        require_capacity(status, 128)
+
+
 def require_capacity(status, reserve_mib=256):
     if not fresh(status) or not status.get("admission_ready"):
         raise PolicyError(

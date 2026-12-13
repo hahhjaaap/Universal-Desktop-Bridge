@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-import json
-
-from mcp.types import CallToolResult, ImageContent, TextContent, ToolAnnotations
+from mcp.types import CallToolResult
 
 from .browser_actions import BROWSER_ACTIONS
+from .server_results import mutation, screenshot
 
 
 def register_host_tools(mcp, agent, read, propose):
@@ -52,14 +51,7 @@ def register_host_tools(mcp, agent, read, propose):
             agent, "start", kind=kind, task=task, duration_seconds=duration_seconds
         )
 
-    @mcp.tool(
-        annotations=ToolAnnotations(
-            readOnlyHint=False,
-            destructiveHint=False,
-            idempotentHint=False,
-            openWorldHint=True,
-        )
-    )
+    @mcp.tool(annotations=mutation(external=True))
     def host_browser(
         session_id: str = "",
         action: str = "list",
@@ -138,35 +130,20 @@ def register_host_tools(mcp, agent, read, propose):
         if cached:
             args.update(action="cached_screenshot", max_age_ms=max_age_ms)
         result = command(agent, "browser", **args)
-        return CallToolResult(
-            content=[
-                TextContent(
-                    type="text",
-                    text=json.dumps(
-                        {
-                            "scope": "owned_host_browser",
-                            "session_id": session_id,
-                            "tab_id": tab_id,
-                            "cached": result.get("cached", False),
-                            "captured_at": result.get("captured_at"),
-                            "age_ms": result.get("age_ms"),
-                        }
-                    ),
-                ),
-                ImageContent(
-                    type="image", data=result["png_base64"], mimeType="image/png"
-                ),
-            ]
+        return screenshot(
+            {
+                "scope": "owned_host_browser",
+                "session_id": session_id,
+                "tab_id": tab_id,
+                "cached": result.get("cached", False),
+                "captured_at": result.get("captured_at"),
+                "age_ms": result.get("age_ms"),
+            },
+            result["png_base64"],
+            ascii_only=True,
         )
 
-    @mcp.tool(
-        annotations=ToolAnnotations(
-            readOnlyHint=False,
-            destructiveHint=False,
-            idempotentHint=True,
-            openWorldHint=False,
-        )
-    )
+    @mcp.tool(annotations=mutation(idempotent=True))
     def host_close_session(session_id: str) -> dict:
         """Close only a UDB-owned host session and its private processes/profile. Never closes user browser tabs or unrelated apps. Close remains available under resource pressure."""
         from .host_client import command

@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import subprocess
 import tempfile
 import zipfile
 from pathlib import Path
@@ -267,14 +266,3 @@ def verify_archive(path, expected_sha256=None):
         "files": len(inventory["files"]),
         "publisher_authenticated": False,
     }
-
-
-def binary_build_info(exe):
-    result = subprocess.run(
-        [str(Path(exe).resolve()), "--build-info"],
-        check=True,
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
-    return json.loads(result.stdout)

@@ -5,60 +5,24 @@ No real user browser, Office app, OS input, permission or local file is touched.
 
 from __future__ import annotations
 
-from types import SimpleNamespace
-
 import pytest
 
-from udb.computer_desktop import Desktop
 from udb.core import PolicyError
 
-
-class FakeGui:
-    def __init__(self):
-        self.rows = {
-            111: dict(
-                pid=101, class_name="Chrome_WidgetWin_1", title="Chat - Google Chrome"
-            ),
-            222: dict(pid=202, class_name="XLMAIN", title="Book1 - Excel"),
-        }
-        self.foreground = 111
-        self.visits = 0
-
-    def EnumWindows(self, callback, context):
-        self.visits += 1
-        for hwnd in tuple(self.rows):
-            callback(hwnd, context)
-
-    def IsWindowVisible(self, hwnd):
-        return hwnd in self.rows
-
-    def IsWindow(self, hwnd):
-        return hwnd in self.rows
-
-    def IsIconic(self, hwnd):
-        return False
-
-    def GetClassName(self, hwnd):
-        return self.rows[hwnd]["class_name"]
-
-    def GetWindowText(self, hwnd):
-        return self.rows[hwnd]["title"]
-
-    def GetForegroundWindow(self):
-        return self.foreground
+from .fake_desktop import fake_desktop
 
 
 @pytest.fixture
 def desktop():
-    d = Desktop.__new__(Desktop)
-    d.gui = FakeGui()
-    d.windows = {}
-    d.process = SimpleNamespace(
-        GetWindowThreadProcessId=lambda hwnd: (0, d.gui.rows[hwnd]["pid"])
+    return fake_desktop(
+        {
+            111: dict(
+                pid=101, class_name="Chrome_WidgetWin_1", title="Chat - Google Chrome"
+            ),
+            222: dict(pid=202, class_name="XLMAIN", title="Book1 - Excel"),
+        },
+        foreground=111,
     )
-    d.interactive = lambda: None
-    d.is_cloaked = lambda hwnd: False
-    return d
 
 
 def test_prefix_reobservation_binds_the_actual_full_title(desktop):

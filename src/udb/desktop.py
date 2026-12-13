@@ -21,12 +21,6 @@ UNREADY_RESTART_SECONDS = 90
 CREATE_FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
-def command(home: Path, *args):
-    from .launcher import worker_command
-
-    return worker_command("core", [*args, "--home", str(home)])
-
-
 def mcp_command(home: Path):
     """Use the installed stdio manifest, retaining the legacy default.
 
@@ -35,13 +29,8 @@ def mcp_command(home: Path):
     """
     # A frozen distribution owns its worker executable; legacy manifests may
     # point at a development venv that does not exist on the destination PC.
-    if getattr(sys, "frozen", False):
-        from .config import serve_options
-        from .launcher import command as unified_command
-
-        return unified_command(serve_options(home))
     manifest = home / "mcp.json"
-    if not manifest.exists():
+    if getattr(sys, "frozen", False) or not manifest.exists():
         from .config import serve_options
         from .launcher import command as unified_command
 
@@ -83,6 +72,20 @@ def read_gui_settings(state):
         return {}
 
 
+def host_controls(health, busy):
+    """UI availability only. HostService checks the live session on every request."""
+    sessions = health.get("sessions", [])
+    ready = (
+        not busy
+        and health.get("enabled") is True
+        and health.get("worker_ready") is True
+        and health.get("resources", {}).get("admission_ready") is True
+    )
+    closing = any(s.get("closing") for s in sessions)
+    visible = any(s.get("presentation") == "visible" for s in sessions)
+    return ready, closing, visible
+
+
 class DesktopController:
     def __init__(self, home: Path, monitor=True):
         self.home = Path(home)
@@ -91,6 +94,7 @@ class DesktopController:
         self.handles = {}
         self.lock = threading.RLock()
         self.closed = threading.Event()
+        self.busy = False
         self.ready = False
         self.error = ""
         self.host_service = None
@@ -311,9 +315,6 @@ class DesktopController:
             secret = None
             env.pop("CONTROL_PLANE_API_KEY", None)
 
-    def start_local(self):
-        self.start_process("mcp", command(self.home, "--serve"))
-
     def start_cloud(self, *, safe_settings=None, reconnect=False):
         """Use the existing credential. Never create grants or re-pair."""
         from .cloud_agent import load_pairing
@@ -479,12 +480,15 @@ class DesktopController:
             except Exception:
                 pass  # start_tunnel stores a sanitized status and bounded backoff.
 
+    def cloud_state(self):
+        with self.lock:
+            cloud = self.children.get("cloud")
+            return self.alive("cloud"), cloud is not None and cloud.poll() == 2
+
     def status(self):
         from .sandbox import available
 
-        with self.lock:
-            cloud = self.children.get("cloud")
-            cloud_refused = cloud is not None and cloud.poll() == 2
+        running, cloud_refused = self.cloud_state()
         return {
             "tunnel_running": self.alive("tunnel"),
             "ready": self.ready,
@@ -497,7 +501,7 @@ class DesktopController:
             "recovery_count": self._recovery_count,
             "last_recovery": self._last_recovery,
             "local_running": self.alive("mcp"),
-            "cloud_running": self.alive("cloud"),
+            "cloud_running": running,
             "cloud_start_refused": cloud_refused,
             "sandbox": available(),
         }

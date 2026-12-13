@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from .responses import respond_text
+from .tool_schema import INTEGER, S, legacy
 
 MAX_HASH = 256 * 1024 * 1024
 MAX_LINE_FILE = 8 * 1024 * 1024
@@ -293,96 +294,64 @@ def _terminal_wait(rt, a):
 
 
 EXTENSION_TOOLS = [
-    {
-        "name": "file_stat",
-        "description": "Scoped file/directory metadata with SHA256 for files up to 256 MiB.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {"path": {"type": "string"}},
-            "required": ["path"],
-        },
-    },
-    {
-        "name": "file_mkdir",
-        "description": "Create one directory inside the configured project. No overwrite.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {"path": {"type": "string"}},
-            "required": ["path"],
-        },
-    },
-    {
-        "name": "file_copy",
-        "description": "Copy one project file to a new path, SHA256 verified; never overwrite.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "source": {"type": "string"},
-                "destination": {"type": "string"},
-                "expected_sha256": {"type": "string"},
-            },
-            "required": ["source", "destination"],
-        },
-    },
-    {
-        "name": "file_move",
-        "description": "Move one project file to a new path with guarded no-overwrite semantics on Windows.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "source": {"type": "string"},
-                "destination": {"type": "string"},
-                "expected_sha256": {"type": "string"},
-            },
-            "required": ["source", "destination"],
-        },
-    },
-    {
-        "name": "file_read_lines",
-        "description": "Read project text file by 0-based line offset and max 250 lines.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "path": {"type": "string"},
-                "offset": {"type": "integer"},
-                "length": {"type": "integer"},
-            },
-            "required": ["path"],
-        },
-    },
-    {
-        "name": "file_search_context",
-        "description": "Search literal text inside scoped project files, returning contextual line numbers.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "path": {"type": "string"},
-                "pattern": {"type": "string"},
-                "text": {"type": "string"},
-                "context": {"type": "integer"},
-                "limit": {"type": "integer"},
-            },
-            "required": ["text"],
-        },
-    },
-    {
-        "name": "terminal_list",
-        "description": "List only terminal sessions created by this companion, with completion status.",
-        "inputSchema": {"type": "object", "properties": {}},
-    },
-    {
-        "name": "terminal_wait",
-        "description": "Wait briefly for a companion terminal job to complete; return PASS/RUNNING/ERROR.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "session_id": {"type": "string"},
-                "timeout_ms": {"type": "integer"},
-                "offset": {"type": "integer"},
-            },
-            "required": ["session_id"],
-        },
-    },
+    legacy(
+        "file_stat",
+        "Scoped file/directory metadata with SHA256 for files up to 256 MiB.",
+        ["path"],
+        path=S,
+    ),
+    legacy(
+        "file_mkdir",
+        "Create one directory inside the configured project. No overwrite.",
+        ["path"],
+        path=S,
+    ),
+    legacy(
+        "file_copy",
+        "Copy one project file to a new path, SHA256 verified; never overwrite.",
+        ["source", "destination"],
+        source=S,
+        destination=S,
+        expected_sha256=S,
+    ),
+    legacy(
+        "file_move",
+        "Move one project file to a new path with guarded no-overwrite semantics on Windows.",
+        ["source", "destination"],
+        source=S,
+        destination=S,
+        expected_sha256=S,
+    ),
+    legacy(
+        "file_read_lines",
+        "Read project text file by 0-based line offset and max 250 lines.",
+        ["path"],
+        path=S,
+        offset=INTEGER,
+        length=INTEGER,
+    ),
+    legacy(
+        "file_search_context",
+        "Search literal text inside scoped project files, returning contextual line numbers.",
+        ["text"],
+        path=S,
+        pattern=S,
+        text=S,
+        context=INTEGER,
+        limit=INTEGER,
+    ),
+    legacy(
+        "terminal_list",
+        "List only terminal sessions created by this companion, with completion status.",
+    ),
+    legacy(
+        "terminal_wait",
+        "Wait briefly for a companion terminal job to complete; return PASS/RUNNING/ERROR.",
+        ["session_id"],
+        session_id=S,
+        timeout_ms=INTEGER,
+        offset=INTEGER,
+    ),
 ]
 
 EXTENSION_HANDLERS = {

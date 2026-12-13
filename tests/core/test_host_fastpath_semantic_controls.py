@@ -17,55 +17,24 @@ from types import SimpleNamespace
 
 import pytest
 
-from udb.computer_desktop import Desktop
 from udb.core import PolicyError
 
+from .fake_desktop import fake_desktop
 
-class FakeGui:
-    def __init__(self):
-        self.rows = {
+
+@pytest.fixture
+def desktop():
+    return fake_desktop(
+        {
             101: {
                 "pid": 100,
                 "class_name": "Chrome_WidgetWin_1",
                 "title": "YouTube - Chrome",
             },
             202: {"pid": 200, "class_name": "XLMAIN", "title": "Book1 - Excel"},
-        }
-
-    def EnumWindows(self, callback, context):
-        for hwnd in self.rows:
-            callback(hwnd, context)
-
-    def IsWindowVisible(self, hwnd):
-        return hwnd in self.rows
-
-    def IsWindow(self, hwnd):
-        return hwnd in self.rows
-
-    def GetClassName(self, hwnd):
-        return self.rows[hwnd]["class_name"]
-
-    def GetWindowText(self, hwnd):
-        return self.rows[hwnd]["title"]
-
-    def IsIconic(self, hwnd):
-        return False
-
-    def GetForegroundWindow(self):
-        return 101
-
-
-@pytest.fixture
-def desktop():
-    d = Desktop.__new__(Desktop)
-    d.gui = FakeGui()
-    d.windows = {}
-    d.process = SimpleNamespace(
-        GetWindowThreadProcessId=lambda hwnd: (0, d.gui.rows[hwnd]["pid"])
+        },
+        foreground=101,
     )
-    d.interactive = lambda: None
-    d.is_cloaked = lambda hwnd: False
-    return d
 
 
 def locator(pid, title, kind):

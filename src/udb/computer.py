@@ -5,8 +5,11 @@ from .computer_files import Files
 from .computer_jobs import Jobs
 from .concurrency import MAX_CONCURRENT
 from .core import PolicyError
-from .resources import require_capacity, require_light_capacity
-from .windows_actions import READ_ACTIONS
+from .resources import (
+    require_capacity,
+    require_desktop_capacity,
+    require_light_capacity,
+)
 
 
 def status_report(agent, processes=None, *, worker_ready=True, usage=None, brief=False):
@@ -135,9 +138,9 @@ class Computer:
                 args.get("offset", 0),
                 args.get("limit", 30),
             )
-        if mode == "files" or (
-            mode == "desktop" and args.get("action") in READ_ACTIONS
-        ):
+        if mode == "desktop":
+            require_desktop_capacity(resource, args.get("action"))
+        elif mode == "files":
             require_light_capacity(resource)
         else:
             require_capacity(resource, 256 if mode == "execute" else 128)

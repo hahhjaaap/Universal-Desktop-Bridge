@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from functools import lru_cache
+
 from PySide6.QtCore import (
     Property,
-    QByteArray,
     QEasingCurve,
     QEvent,
     QObject,
@@ -13,6 +14,7 @@ from PySide6.QtCore import (
     QRunnable,
     QSize,
     Qt,
+    QThreadPool,
     Signal,
 )
 from PySide6.QtGui import (
@@ -20,18 +22,14 @@ from PySide6.QtGui import (
     QIcon,
     QLinearGradient,
     QPainter,
-    QPainterPath,
     QPen,
-    QPixmap,
     QSyntaxHighlighter,
     QTextCharFormat,
 )
-from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
     QApplication,
     QBoxLayout,
     QFrame,
-    QHBoxLayout,
     QLabel,
     QPushButton,
     QScrollArea,
@@ -40,6 +38,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .bridge_style import line, render_svg
+from .bridge_style import text as plain_text
 from .ui_identity import ICON_SVG
 from .ui_theme import DARK, current_theme, stylesheet
 
@@ -58,26 +58,14 @@ STYLE = stylesheet(DARK)
 
 
 def label(text="", name="", wrap=False):
-    w = QLabel(text)
-    w.setTextFormat(Qt.TextFormat.PlainText)
-    if name:
-        w.setObjectName(name)
-    w.setWordWrap(wrap)
+    w = plain_text(text, name, wrap)
     w.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
     w.setMinimumHeight(22)
     return w
 
 
 def row(*widgets):
-    layout = QHBoxLayout()
-    layout.setContentsMargins(0, 0, 0, 0)
-    layout.setSpacing(12)
-    for w in widgets:
-        if w is None:
-            layout.addStretch()
-        else:
-            layout.addWidget(w)
-    return layout
+    return line(*widgets, gap=12)
 
 
 def panel():
@@ -108,135 +96,39 @@ def empty_state(title, description, glyph="check"):
     return card
 
 
+# Retain the advanced panel's original 24-unit geometry and stroke weight.
+_ADVANCED_PATHS = {
+    "folder": "M3 6H9L11 9H21V20H3Z",
+    "shield": "M12 3L20 6L19 14Q17 19 12 22Q7 19 5 14L4 6Z M8 12L11 15L16 10",
+    "browser": "M6 4H18Q21 4 21 7V17Q21 20 18 20H6Q3 20 3 17V7Q3 4 6 4Z M3 9H21M6 6h.01M9 6h.01",
+    "pause": "M9 5V19M15 5V19",
+    "play": "M8 5L19 12L8 19Z",
+    "cursor": "M5 3L6 20L11 15H19Z",
+    "power": "M18.13 6.86A8 8 0 1 1 5.87 6.86M12 2V11",
+    "plus": "M12 5V19M5 12H19",
+    "arrow": "M5 12H19M14 7L19 12L14 17",
+    "activity": "M2 12H7L10 5L14 19L17 12H22",
+    "review": "M7 8V20M7 12H17V20M17 8V12M4 5.5a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0M14.5 5.5a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0",
+    "settings": "M3 6H6M10 6H21M3 12H14M18 12H21M3 18H8M12 18H21M6 6a2 2 0 1 0 4 0a2 2 0 1 0-4 0M14 12a2 2 0 1 0 4 0a2 2 0 1 0-4 0M8 18a2 2 0 1 0 4 0a2 2 0 1 0-4 0",
+    "file": "M6 3H14L19 8V21H6Z M14 3V8H19M9 13H16M9 17H15",
+    "external": "M13 4H20V11M20 4L10 14M10 5H4V20H19V14",
+    "check": "M5 12L10 17L20 6",
+}
+
+
 def icon(name, color=None, size=20):
-    if color is None:
-        color = current_theme().text
-    pm = QPixmap(size * 2, size * 2)
-    pm.fill(Qt.GlobalColor.transparent)
-    p = QPainter(pm)
-    p.setRenderHint(QPainter.RenderHint.Antialiasing)
-    p.scale(size * 2 / 24, size * 2 / 24)
-    p.setPen(
-        QPen(
-            QColor(color),
-            1.6,
-            Qt.PenStyle.SolidLine,
-            Qt.PenCapStyle.RoundCap,
-            Qt.PenJoinStyle.RoundJoin,
-        )
-    )
+    return _advanced_icon(name, color or current_theme().text, size)
+
+
+@lru_cache(maxsize=96)
+def _advanced_icon(name, color, size):
     if name == "brand":
-        QSvgRenderer(QByteArray(ICON_SVG.encode("utf-8"))).render(
-            p, QRectF(0, 0, 24, 24)
-        )
-    elif name in ("folder", "projects"):
-        path = QPainterPath()
-        path.moveTo(3, 6)
-        path.lineTo(9, 6)
-        path.lineTo(11, 9)
-        path.lineTo(21, 9)
-        path.lineTo(21, 20)
-        path.lineTo(3, 20)
-        path.closeSubpath()
-        p.drawPath(path)
-    elif name == "shield":
-        path = QPainterPath()
-        path.moveTo(12, 3)
-        path.lineTo(20, 6)
-        path.lineTo(19, 14)
-        path.quadTo(17, 19, 12, 22)
-        path.quadTo(7, 19, 5, 14)
-        path.lineTo(4, 6)
-        path.closeSubpath()
-        p.drawPath(path)
-        p.drawLine(8, 12, 11, 15)
-        p.drawLine(11, 15, 16, 10)
-    elif name == "browser":
-        p.drawRoundedRect(QRectF(3, 4, 18, 16), 3, 3)
-        p.drawLine(3, 9, 21, 9)
-        p.drawPoint(6, 6)
-        p.drawPoint(9, 6)
-    elif name == "pause":
-        p.drawLine(9, 5, 9, 19)
-        p.drawLine(15, 5, 15, 19)
-    elif name == "play":
-        path = QPainterPath()
-        path.moveTo(8, 5)
-        path.lineTo(19, 12)
-        path.lineTo(8, 19)
-        path.closeSubpath()
-        p.drawPath(path)
-    elif name == "cursor":
-        path = QPainterPath()
-        path.moveTo(5, 3)
-        path.lineTo(6, 20)
-        path.lineTo(11, 15)
-        path.lineTo(19, 15)
-        path.closeSubpath()
-        p.drawPath(path)
-    elif name == "power":
-        p.drawArc(QRectF(4, 4, 16, 16), 40 * 16, 280 * 16)
-        p.drawLine(12, 2, 12, 11)
-    elif name == "plus":
-        p.drawLine(12, 5, 12, 19)
-        p.drawLine(5, 12, 19, 12)
-    elif name == "arrow":
-        p.drawLine(5, 12, 19, 12)
-        p.drawLine(14, 7, 19, 12)
-        p.drawLine(14, 17, 19, 12)
-    elif name == "activity":
-        path = QPainterPath()
-        path.moveTo(2, 12)
-        path.lineTo(7, 12)
-        path.lineTo(10, 5)
-        path.lineTo(14, 19)
-        path.lineTo(17, 12)
-        path.lineTo(22, 12)
-        p.drawPath(path)
-    elif name == "review":
-        p.drawEllipse(QRectF(4, 3, 5, 5))
-        p.drawLine(7, 8, 7, 20)
-        p.drawLine(7, 12, 17, 12)
-        p.drawLine(17, 12, 17, 20)
-        p.drawEllipse(QRectF(14.5, 3, 5, 5))
-        p.drawLine(17, 8, 17, 12)
-    elif name == "settings":
-        for y in (6, 12, 18):
-            p.drawLine(3, y, 21, y)
-        for x, y in ((8, 6), (16, 12), (10, 18)):
-            p.fillRect(QRectF(x - 2, y - 2, 4, 4), QColor(PANEL))
-            p.drawEllipse(QRectF(x - 2, y - 2, 4, 4))
-    elif name == "file":
-        path = QPainterPath()
-        path.moveTo(6, 3)
-        path.lineTo(14, 3)
-        path.lineTo(19, 8)
-        path.lineTo(19, 21)
-        path.lineTo(6, 21)
-        path.closeSubpath()
-        p.drawPath(path)
-        p.drawLine(14, 3, 14, 8)
-        p.drawLine(14, 8, 19, 8)
-        p.drawLine(9, 13, 16, 13)
-        p.drawLine(9, 17, 15, 17)
-    elif name == "external":
-        p.drawLine(13, 4, 20, 4)
-        p.drawLine(20, 4, 20, 11)
-        p.drawLine(20, 4, 10, 14)
-        p.drawLine(10, 5, 4, 5)
-        p.drawLine(4, 5, 4, 20)
-        p.drawLine(4, 20, 19, 20)
-        p.drawLine(19, 20, 19, 14)
-    elif name == "check":
-        p.drawLine(5, 12, 10, 17)
-        p.drawLine(10, 17, 20, 6)
-    else:
-        p.drawRoundedRect(QRectF(4, 5, 16, 14), 3, 3)
-        p.drawLine(8, 10, 16, 10)
-        p.drawLine(8, 14, 14, 14)
-    p.end()
-    pm.setDevicePixelRatio(2)
-    return QIcon(pm)
+        return QIcon(render_svg(ICON_SVG, size))
+    path = _ADVANCED_PATHS.get(
+        "folder" if name == "projects" else name, "M4 5H20V19H4Z M8 10H16M8 14H14"
+    )
+    svg = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="{path}" fill="none" stroke="{QColor(color).name()}" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6"/></svg>'
+    return QIcon(render_svg(svg, size))
 
 
 class ResponsiveRow(QWidget):
@@ -516,6 +408,11 @@ class Worker(QRunnable):
         super().__init__()
         self.fn = fn
         self.signals = WorkerSignals()
+
+    def start(self, done, failed):
+        self.signals.done.connect(done, Qt.ConnectionType.QueuedConnection)
+        self.signals.error.connect(failed, Qt.ConnectionType.QueuedConnection)
+        QThreadPool.globalInstance().start(self)
 
     def run(self):
         try:

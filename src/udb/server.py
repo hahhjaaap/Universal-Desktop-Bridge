@@ -16,7 +16,7 @@ from .server_computer_tools import register_computer_tools
 from .server_guest_tools import register_guest_tools
 from .server_host_tools import register_host_tools
 from .server_project_tools import register_project_tools
-from .windows_actions import READ_ACTIONS
+from .server_results import mutation
 
 PORT = 17843
 
@@ -88,12 +88,7 @@ def make_server(agent: Agent, *, disconnected=None):
         idempotentHint=True,
         openWorldHint=False,
     )
-    propose = ToolAnnotations(
-        readOnlyHint=False,
-        destructiveHint=False,
-        idempotentHint=False,
-        openWorldHint=False,
-    )
+    propose = mutation()
 
     register_project_tools(mcp, agent, read, propose)
     register_guest_tools(mcp, agent, read, propose)
@@ -107,7 +102,7 @@ def make_server(agent: Agent, *, disconnected=None):
             from .computer_access import require
             from .computer_desktop import Desktop
             from .desktop_control import InputControl
-            from .resources import require_capacity, require_light_capacity
+            from .resources import require_desktop_capacity
 
             with desktop_lock:
                 grant = require(agent)
@@ -118,10 +113,7 @@ def make_server(agent: Agent, *, disconnected=None):
                 from .host_client import status as host_status_data
 
                 resource = host_status_data(agent).get("resources", {})
-                if (arguments or {}).get("action") in READ_ACTIONS:
-                    require_light_capacity(resource)
-                else:
-                    require_capacity(resource, 128)
+                require_desktop_capacity(resource, (arguments or {}).get("action"))
                 if live_desktop is None or grant != live_desktop_grant:
                     if live_desktop is not None:
                         live_desktop.close()

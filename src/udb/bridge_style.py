@@ -96,8 +96,18 @@ def line(*widgets, gap=10):
     return layout
 
 
+class _WrappedLabel(QLabel):
+    """Let prose reflow instead of imposing its longest word as a page width."""
+
+    def minimumSizeHint(self):
+        hint = super().minimumSizeHint()
+        if self.wordWrap():
+            hint.setWidth(0)
+        return hint
+
+
 def text(value="", role="Body", wrap=False):
-    label = QLabel(value)
+    label = _WrappedLabel(value) if wrap else QLabel(value)
     label.setTextFormat(Qt.TextFormat.PlainText)
     label.setObjectName(role)
     label.setWordWrap(wrap)

@@ -24,11 +24,7 @@ from .activity_gui import event_hint, event_title
 from .activity_presenter import ActivityFeed, summary
 from .bridge_style import Button, box, brand, card, text, vector
 from .bridge_style import strings as tr_text
-from .manager_widgets import (
-    StatusPill,
-    Worker,
-    row,
-)
+from .manager_widgets import StatusPill, Worker
 from .ui_theme import current_theme
 from .workspace_components import actions
 
@@ -63,10 +59,10 @@ class QuickControls(QDialog):
         self.resume_button = Button(
             "", "play", lambda: owner.pause_desktop_local(False)
         )
-        controls.addLayout(row(self.pause_button, self.resume_button))
+        controls.addWidget(actions(self.pause_button, self.resume_button))
         self.handoff_button = Button("", "globe", self.handoff)
         self.stop_button = Button("", "stop", owner.stop_host_local)
-        controls.addLayout(row(self.handoff_button, self.stop_button))
+        controls.addWidget(actions(self.handoff_button, self.stop_button))
         layout.addWidget(panel)
 
         self.activity_scroll = QScrollArea()
@@ -79,7 +75,7 @@ class QuickControls(QDialog):
         activity_body, activity_box = card(14, 10)
         activity_box.setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
         self.caption = text("", "Title", True)
-        activity_box.addLayout(row(self.caption, None, self.connection))
+        activity_box.addWidget(actions(self.caption, None, self.connection))
         self.control_hint = text("", "Fine", True)
         activity_box.addWidget(self.control_hint)
         self.connect_button = Button("", "link", owner.toggle_connection)
@@ -113,7 +109,7 @@ class QuickControls(QDialog):
         layout.addWidget(self.activity_scroll, 1)
         self.setup_button = Button("", "link", owner.cloud_pair, "Link")
         self.expand_button = Button("", "out", lambda: self.show_manager(0), "Primary")
-        layout.addLayout(row(self.setup_button, None, self.expand_button))
+        layout.addWidget(actions(self.setup_button, None, self.expand_button))
         self.translate()
         self.sync()
         available = self.screen().availableGeometry()
@@ -126,7 +122,11 @@ class QuickControls(QDialog):
         self.settings_button.setAccessibleName(self.settings_button.toolTip())
         self.pause_button.setText(tr_text("Pause desktop", "Tạm dừng"))
         self.resume_button.setText(tr_text("Resume", "Tiếp tục"))
-        self.stop_button.setText(tr_text("Stop background", "Tắt phiên nền"))
+        self.stop_button.setText(tr_text("Stop sessions", "Tắt phiên"))
+        self.stop_button.setAccessibleName(
+            tr_text("Stop background sessions", "Tắt các phiên nền")
+        )
+        self.stop_button.setToolTip(self.stop_button.accessibleName())
         self.setup_button.setText(tr_text("ChatGPT setup", "Thiết lập ChatGPT"))
         self.expand_button.setText(tr_text("Open UDB", "Mở UDB"))
         self.history.setHeaderLabels(

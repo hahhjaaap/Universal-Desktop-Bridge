@@ -140,7 +140,16 @@ def test_source_checksum_and_long_path_fit_compact_dialog(workspace):
         for scroll in dialog.findChildren(QScrollArea):
             assert scroll.horizontalScrollBar().maximum() == 0
             assert scroll.widget().width() <= scroll.viewport().width()
-        assert dialog.sha.height() >= dialog.sha.heightForWidth(dialog.sha.width())
+        # Long literals remain intact and copyable; neither field can edit
+        # owner data or impose its text length on the dialog.
+        assert dialog.sha.isReadOnly() and dialog.breadcrumb.isReadOnly()
+        dialog.sha.selectAll()
+        assert dialog.sha.selectedText() == "SHA256  " + "a" * 64
+        dialog.breadcrumb.selectAll()
+        assert dialog.breadcrumb.selectedText() == "nested/" * 20 + "source.py"
+        for field in (dialog.sha, dialog.breadcrumb):
+            assert field.height() >= field.minimumSizeHint().height()
+            assert field.width() <= dialog.width() - 40
     finally:
         dialog.close()
         dialog.deleteLater()

@@ -198,6 +198,11 @@ class Workspace(DesktopWindow):
         self.notice.hide()
         self.body.addWidget(self.notice)
         self.stack = QStackedWidget()
+        # A hidden page's preferred width must not enlarge the native shell.
+        # Each page manages its own responsive layout and scrollable content.
+        self.stack.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding
+        )
         self.body.addWidget(self.stack, 1)
         self.stack.addWidget(self.overview())
         self.live = LiveWindow(self.agent.home, embedded=True)
@@ -1181,8 +1186,14 @@ class Workspace(DesktopWindow):
         q.handoff_button.setText(
             tr("Return to AI", "Trả về AI")
             if self._browser_handed_off
-            else tr("Browser sign-in", "Đăng nhập")
+            else tr("Sign in", "Đăng nhập")
         )
+        q.handoff_button.setAccessibleName(
+            tr("Return browser to AI", "Trả trình duyệt về AI")
+            if self._browser_handed_off
+            else tr("Sign in to UDB browser", "Đăng nhập trình duyệt UDB")
+        )
+        q.handoff_button.setToolTip(q.handoff_button.accessibleName())
         q.handoff_button.setEnabled(ready and not closing)
         q.stop_button.setEnabled(bool(self.host.get("enabled") or sessions))
 

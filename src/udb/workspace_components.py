@@ -4,7 +4,7 @@ Content keeps its natural height and scrolls. Toolbars stack before their
 controls would be squeezed, including after font or display-scale changes.
 """
 
-from PySide6.QtCore import QEvent, Qt
+from PySide6.QtCore import QEvent, QSize, Qt
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QBoxLayout,
@@ -38,9 +38,12 @@ class Actions(QWidget):
 
     def __init__(self, *widgets):
         super().__init__()
-        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Minimum)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         self.items = [widget for widget in widgets if widget is not None]
         self.row = QBoxLayout(QBoxLayout.Direction.LeftToRight, self)
+        # A horizontal layout must not impose its summed minimum width on
+        # this widget before resizeEvent can switch it to a vertical layout.
+        self.row.setSizeConstraint(QLayout.SizeConstraint.SetNoConstraint)
         self.row.setContentsMargins(0, 0, 0, 0)
         self.row.setSpacing(10)
         for widget in widgets:
@@ -50,9 +53,27 @@ class Actions(QWidget):
                 self.row.addWidget(widget)
                 widget.installEventFilter(self)
 
+    def minimumSizeHint(self):
+        # The minimum width is that of the largest individual control, not
+        # the sum of the currently horizontal controls.
+        widths = [
+            max(
+                item.minimumWidth(),
+                0
+                if item.sizePolicy().horizontalPolicy() == QSizePolicy.Policy.Ignored
+                else item.minimumSizeHint().width(),
+            )
+            for item in self.items
+            if not item.isHidden()
+        ]
+        return QSize(max(widths, default=0), super().minimumSizeHint().height())
+
     def fit(self):
         visible = [item for item in self.items if not item.isHidden()]
-        width = sum(item.sizeHint().width() for item in visible)
+        width = sum(
+            max(item.sizeHint().width(), item.minimumSizeHint().width())
+            for item in visible
+        )
         width += max(0, len(visible) - 1) * self.row.spacing()
         direction = (
             QBoxLayout.Direction.TopToBottom
@@ -61,14 +82,28 @@ class Actions(QWidget):
         )
         if direction != self.row.direction():
             self.row.setDirection(direction)
+            self.row.invalidate()
             self.updateGeometry()
+
+    def event(self, event):
+        result = super().event(event)
+        # Text changes and stylesheet updates can change size hints without
+        # resizing this widget (for example, after the owner pauses input).
+        if event.type() == QEvent.Type.LayoutRequest and hasattr(self, "row"):
+            self.fit()
+        return result
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self.fit()
 
     def eventFilter(self, watched, event):
-        if event.type() in (QEvent.Type.Show, QEvent.Type.Hide, QEvent.Type.FontChange):
+        if event.type() in (
+            QEvent.Type.Show,
+            QEvent.Type.Hide,
+            QEvent.Type.FontChange,
+            QEvent.Type.StyleChange,
+        ):
             self.fit()
         return super().eventFilter(watched, event)
 

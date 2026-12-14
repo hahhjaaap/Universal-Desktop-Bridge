@@ -259,11 +259,11 @@ def test_translated_choices_write_canonical_values_and_keep_revision_checks(
 def test_room_pages_fit_compact_window_without_horizontal_clipping(
     tmp_path, language, theme
 ):
+    app, CommonRoomDialog, _ = qt_components()
     from PySide6.QtWidgets import QScrollArea
 
     from udb.ui_theme import apply_theme
 
-    app, CommonRoomDialog, _ = qt_components()
     app.setProperty("udb_language", language)
     app.setProperty("motion", False)
     apply_theme(app, theme)
@@ -308,9 +308,9 @@ def test_browser_preview_resizes_without_widening_the_room(tmp_path):
     import json
     import time
 
+    app, CommonRoomDialog, _ = qt_components()
     from PySide6.QtGui import QColor, QImage
 
-    app, CommonRoomDialog, _ = qt_components()
     root, path = room_fixture(tmp_path)
     cache = path.parent / "browser-cache"
     cache.mkdir()

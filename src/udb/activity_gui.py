@@ -26,7 +26,7 @@ from .bridge_style import Button, Glyph, box, card, language, line, text, vector
 from .bridge_style import strings as tr_text
 from .core import PolicyError
 from .ui_theme import current_theme
-from .workspace_components import page
+from .workspace_components import actions, page
 
 COLUMNS = ["Lúc", "Công cụ", "Trạng thái", "Thời gian", "Mã gọi"]
 READ_ERRORS = (OSError, ValueError, PolicyError, sqlite3.Error)
@@ -126,7 +126,7 @@ class LiveWindow(QWidget):
             )
         panel, body = card()
         layout.addWidget(panel, 1)
-        tabs = line()
+        tabs = []
         self.filters = QButtonGroup(self)
         for key, title in (
             ("", tr_text("All events", "Tất cả")),
@@ -140,9 +140,8 @@ class LiveWindow(QWidget):
             self.filters.addButton(tab)
             tab.setChecked(key == "")
             tab.clicked.connect(lambda _, k=key: self.select(k))
-            tabs.addWidget(tab)
-        tabs.addStretch()
-        body.addLayout(tabs)
+            tabs.append(tab)
+        body.addWidget(actions(*tabs, None))
         self.notice = text("", "Muted", True)
         self.notice.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.blank = Glyph("live", 30, tile=True)

@@ -171,7 +171,17 @@ def _visit_pages(app, window, captures, *, full_matrix):
 
     locales = ("en", "vi") if full_matrix else ("vi",)
     appearances = ("light", "dark") if full_matrix else ("dark",)
-    viewports = ((720, 390), (1140, 750)) if full_matrix else ((720, 390),)
+    # Native Windows may cap large windows at the current monitor's work
+    # area (unlike the offscreen test platform). Keep the exact compact case;
+    # exercise the wider layout within the actual desktop when possible.
+    available = window.screen().availableGeometry()
+    wide = (1140, 750)
+    if app.platformName() == "windows":
+        wide = (
+            max(720, min(wide[0], available.width() - 24)),
+            max(390, min(wide[1], available.height() - 56)),
+        )
+    viewports = ((720, 390), wide) if full_matrix else ((720, 390),)
     for locale in locales:
         window.go("settings")
         choice = window.locale_picker.findData(locale)
@@ -190,8 +200,14 @@ def _visit_pages(app, window, captures, *, full_matrix):
             for width, height in viewports:
                 window.resize(width, height)
                 QTest.qWait(20)
-                assert window.size().width() == width
-                assert window.size().height() == height
+                assert window.size().toTuple() == (width, height), (
+                    "Native window did not accept the requested logical size",
+                    (width, height),
+                    window.size().toTuple(),
+                    window.minimumSize().toTuple(),
+                    available.size().toTuple(),
+                    app.platformName(),
+                )
                 assert window.stack.count() == 9
                 for index, button in enumerate(window.nav):
                     # Scrolling the rail is part of navigating on short screens.

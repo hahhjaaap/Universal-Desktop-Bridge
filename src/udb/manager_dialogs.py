@@ -16,10 +16,12 @@ from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
     QDialog,
+    QLineEdit,
     QListWidget,
     QListWidgetItem,
     QMessageBox,
     QPlainTextEdit,
+    QSizePolicy,
     QSplitter,
     QTabWidget,
     QVBoxLayout,
@@ -31,6 +33,16 @@ from .bridge_style import text as label
 from .manager_widgets import DiffHighlighter, Worker
 from .ui_theme import current_theme
 from .workspace_components import actions, fit_dialog, page
+
+
+def _literal_field(value, name):
+    # A path or digest is a single exact token. Keep it selectable, with
+    # native horizontal text scrolling, rather than widening the whole page.
+    field = QLineEdit(value)
+    field.setReadOnly(True)
+    field.setAccessibleName(name)
+    field.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+    return field
 
 
 class SourceDialog(QDialog):
@@ -57,7 +69,7 @@ class SourceDialog(QDialog):
                 True,
             )
         )
-        self.breadcrumb = label(".", "Muted", True)
+        self.breadcrumb = _literal_field(".", tr("Folder path", "Đường dẫn thư mục"))
         lay.addWidget(self.breadcrumb)
         split = QSplitter()
         self.split = split
@@ -78,15 +90,13 @@ class SourceDialog(QDialog):
         split.addWidget(self.code)
         split.setSizes([240, 650])
         lay.addWidget(split, 1)
-        self.sha = label(
+        self.sha = _literal_field(
             tr(
                 "The SHA256 checksum appears after a file is read.",
                 "SHA256 xuất hiện sau khi đọc file.",
             ),
-            "Fine",
-            True,
+            tr("File SHA256 checksum", "SHA256 của file"),
         )
-        self.sha.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         lay.addWidget(self.sha)
         close = Button(tr("Close", "Đóng"))
         close.clicked.connect(self.accept)

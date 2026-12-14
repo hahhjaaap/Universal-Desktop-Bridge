@@ -50,3 +50,49 @@ def test_page_header_does_not_compress_wrapped_subtitle_into_title():
         scroll.close()
         scroll.deleteLater()
         app.processEvents()
+
+
+def test_action_row_reflows_when_labels_change_without_window_resize():
+    pytest.importorskip("PySide6.QtWidgets")
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QBoxLayout
+
+    from udb.bridge_style import Button, card
+    from udb.manager import make_app
+    from udb.workspace_components import actions, page
+
+    app = make_app()
+    scroll, layout = page()
+    group, body = card()
+    first = Button("Open")
+    second = Button("Stop")
+    toolbar = actions(first, second)
+    body.addWidget(toolbar)
+    layout.addWidget(group)
+    try:
+        first.setText("Open the browser session")
+        second.setText("Stop the background session")
+        scroll.show()
+        QTest.qWait(20)
+        width = max(first.sizeHint().width(), second.sizeHint().width()) + 90
+        first.setText("Open")
+        second.setText("Stop")
+        scroll.resize(width, 220)
+        QTest.qWait(20)
+        assert toolbar.row.direction() == QBoxLayout.Direction.LeftToRight
+        first.setText("Open the browser session")
+        second.setText("Stop the background session")
+        QTest.qWait(20)
+        assert toolbar.row.direction() == QBoxLayout.Direction.TopToBottom
+        assert scroll.horizontalScrollBar().maximum() == 0
+        for button in (first, second):
+            assert button.width() >= button.minimumSizeHint().width()
+        assert first.geometry().bottom() < second.geometry().top()
+        first.setText("Open")
+        second.setText("Stop")
+        QTest.qWait(20)
+        assert toolbar.row.direction() == QBoxLayout.Direction.LeftToRight
+    finally:
+        scroll.close()
+        scroll.deleteLater()
+        app.processEvents()

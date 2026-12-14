@@ -15,17 +15,46 @@ from udb.manager_dialogs import ConnectionDialog
 
 
 @pytest.mark.parametrize(("paired", "route"), [(True, "cloud"), (False, "pair")])
-def test_cloud_connection_routes_by_pairing(tmp_path, paired, route):
+def test_cloud_connection_routes_by_pairing(tmp_path, monkeypatch, paired, route):
+    import json
+
+    from PySide6.QtWidgets import QMessageBox
+
+    from udb.desktop import DesktopController
+    from udb.manager import make_app
+
+    app = make_app()
     if paired:
-        (tmp_path / "cloud-pairing.json").write_text("{}", encoding="utf-8")
+        (tmp_path / "cloud-pairing.json").write_text(
+            json.dumps(
+                {
+                    "relay": "https://example.workers.dev",
+                    "device_id": "a" * 32,
+                }
+            ),
+            encoding="utf-8",
+        )
     called = []
-    view = SimpleNamespace(
-        agent=SimpleNamespace(home=tmp_path),
-        toggle_cloud=lambda: called.append("cloud"),
-        cloud_pair=lambda: called.append("pair"),
+    controller = DesktopController(tmp_path, monitor=False)
+    monkeypatch.setattr("udb.host_client.status", lambda _: {})
+    window = MainWindow(tmp_path, controller)
+    window.timer.stop()
+    monkeypatch.setattr(window, "cloud_pair", lambda: called.append("pair"))
+    monkeypatch.setattr(window, "run_background", lambda fn: fn())
+    monkeypatch.setattr(
+        controller, "start_cloud", lambda **kwargs: called.append("cloud")
     )
-    MainWindow.toggle_connection(view)
-    assert called == [route]
+    monkeypatch.setattr(
+        QMessageBox, "question", lambda *args: QMessageBox.StandardButton.Yes
+    )
+    try:
+        window.toggle_connection()
+        assert called == [route]
+        assert not (controller.agent.state / "computer-access.dpapi").exists()
+    finally:
+        window.close()
+        window.deleteLater()
+        app.processEvents()
 
 
 def test_paired_cloud_dialog_never_requests_or_overwrites_tunnel_key(tmp_path):

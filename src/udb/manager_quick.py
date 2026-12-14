@@ -9,12 +9,15 @@ from PySide6.QtWidgets import (
     QApplication,
     QDialog,
     QHeaderView,
+    QLayout,
     QMenu,
     QScrollArea,
+    QSizePolicy,
     QSystemTrayIcon,
     QTreeWidget,
     QTreeWidgetItem,
 )
+from shiboken6 import isValid
 
 from .activity import event_status
 from .activity_gui import event_hint, event_title
@@ -27,6 +30,7 @@ from .manager_widgets import (
     row,
 )
 from .ui_theme import current_theme
+from .workspace_components import actions
 
 
 class QuickControls(QDialog):
@@ -39,24 +43,20 @@ class QuickControls(QDialog):
         self.feed = ActivityFeed(owner.agent.home)
         self.events = []
         self.setWindowIcon(QIcon(vector("brand", size=40)))
-        self.setMinimumSize(410, 490)
-        layout = box(self, pad=18, gap=12)
-        self.connection = StatusPill()
-        header = brand()
-        header.addWidget(self.connection)
-        layout.addLayout(header)
-        self.connect_button = Button("", "link", owner.toggle_connection)
-        self.settings_button = Button("", "settings", owner.configure)
-        self.live = Button("UDB Live", "live", owner.open_live)
-        layout.addLayout(
-            row(self.connect_button, self.live, None, self.settings_button)
+        available = self.screen().availableGeometry()
+        self.setMinimumSize(
+            min(410, available.width() - 24), min(370, available.height() - 48)
         )
-        panel, controls = card(16, 10)
+        layout = box(self, pad=12, gap=8)
+        self.connection = StatusPill()
         self.control_state = StatusPill()
-        self.caption = text("", "Title")
-        controls.addLayout(row(self.caption, None, self.control_state))
-        self.control_hint = text("", "Fine", True)
-        controls.addWidget(self.control_hint)
+        header = brand()
+        header.addWidget(self.control_state)
+        layout.addLayout(header)
+
+        # These four controls and Open UDB never scroll away. Status details,
+        # setup and activity can use natural height within the scroll body.
+        panel, controls = card(10, 8)
         self.pause_button = Button(
             "", "pause", lambda: owner.pause_desktop_local(True), "Alert"
         )
@@ -68,13 +68,27 @@ class QuickControls(QDialog):
         self.stop_button = Button("", "stop", owner.stop_host_local)
         controls.addLayout(row(self.handoff_button, self.stop_button))
         layout.addWidget(panel)
-        activity_scroll = QScrollArea()
-        activity_scroll.setWidgetResizable(True)
-        activity_scroll.setHorizontalScrollBarPolicy(
+
+        self.activity_scroll = QScrollArea()
+        self.activity_scroll.setWidgetResizable(True)
+        self.activity_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        self.activity_scroll.setHorizontalScrollBarPolicy(
             Qt.ScrollBarPolicy.ScrollBarAlwaysOff
         )
-        activity_scroll.setMinimumHeight(38)
-        activity_body, activity_box = card(16, 7)
+        self.activity_scroll.setMinimumHeight(38)
+        activity_body, activity_box = card(14, 10)
+        activity_box.setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
+        self.caption = text("", "Title", True)
+        activity_box.addLayout(row(self.caption, None, self.connection))
+        self.control_hint = text("", "Fine", True)
+        activity_box.addWidget(self.control_hint)
+        self.connect_button = Button("", "link", owner.toggle_connection)
+        self.settings_button = Button("", "settings", owner.configure)
+        self.live = Button("UDB Live", "live", owner.open_live)
+        activity_box.addWidget(
+            actions(self.connect_button, self.live, None, self.settings_button)
+        )
+        activity_box.addWidget(text("", "Ray"))
         self.activity_title = text("", "Strong", True)
         self.activity_detail = text("", "Muted", True)
         activity_box.addWidget(self.activity_title)
@@ -87,15 +101,18 @@ class QuickControls(QDialog):
             1, QHeaderView.ResizeMode.ResizeToContents
         )
         self.history.setMinimumHeight(100)
+        self.history.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        )
         activity_box.addWidget(self.history, 1)
         self.activity_note = text("", "Fine", True)
         activity_box.addWidget(self.activity_note)
-        activity_scroll.setWidget(activity_body)
-        layout.addWidget(activity_scroll, 1)
         self.visibility_hint = text("", "Fine", True)
-        layout.addWidget(self.visibility_hint)
+        activity_box.addWidget(self.visibility_hint)
+        self.activity_scroll.setWidget(activity_body)
+        layout.addWidget(self.activity_scroll, 1)
         self.setup_button = Button("", "link", owner.cloud_pair, "Link")
-        self.expand_button = Button("", "out", lambda: self.show_manager(5), "Primary")
+        self.expand_button = Button("", "out", lambda: self.show_manager(0), "Primary")
         layout.addLayout(row(self.setup_button, None, self.expand_button))
         self.translate()
         self.sync()
@@ -104,7 +121,7 @@ class QuickControls(QDialog):
 
     def translate(self):
         self.setWindowTitle(tr_text("UDB · Quick controls", "UDB · Điều khiển nhanh"))
-        self.caption.setText(tr_text("Quick controls", "Điều khiển nhanh"))
+        self.caption.setText(tr_text("Connection", "Kết nối"))
         self.settings_button.setToolTip(tr_text("Settings", "Cài đặt"))
         self.settings_button.setAccessibleName(self.settings_button.toolTip())
         self.pause_button.setText(tr_text("Pause desktop", "Tạm dừng"))
@@ -130,11 +147,12 @@ class QuickControls(QDialog):
         self._history_signature = None
         if self.tray:
             self.tray_menu()
+        self.render_activity()
 
     def tray_menu(self):
         menu = QMenu(self)
         menu.addAction(tr_text("Quick controls", "Điều khiển nhanh"), self.show_panel)
-        menu.addAction(tr_text("Open UDB", "Mở UDB"), lambda: self.show_manager(5))
+        menu.addAction(tr_text("Open UDB", "Mở UDB"), lambda: self.show_manager(0))
         menu.addSeparator()
         menu.addAction(
             tr_text("Pause desktop", "Tạm dừng Windows"),
@@ -172,6 +190,11 @@ class QuickControls(QDialog):
 
     def show_panel(self):
         self.sync()
+        available = self.screen().availableGeometry()
+        self.resize(
+            min(self.width(), available.width() - 24),
+            min(self.height(), available.height() - 48),
+        )
         self.showNormal()
         self.raise_()
         self.activateWindow()
@@ -179,7 +202,7 @@ class QuickControls(QDialog):
 
     def show_manager(self, page):
         if hasattr(self.owner, "show_manager"):
-            self.owner.show_manager()
+            self.owner.show_manager(page)
             return
         self.owner.navigate(page)
         self.owner.showNormal()
@@ -191,11 +214,7 @@ class QuickControls(QDialog):
         self.owner.browser_presentation_local(not self.owner._browser_handed_off)
 
     def sync(self, status_error=False):
-        owner = self.owner
-        if hasattr(owner, "sync_quick"):
-            owner.sync_quick(self)
-        else:
-            self.sync_advanced(owner, status_error)
+        self.owner.sync_quick(self)
         if self.tray:
             self.tray.setToolTip(
                 "UDB · " + self.control_state.text().removeprefix("●  ")
@@ -204,56 +223,16 @@ class QuickControls(QDialog):
         if self.isVisible():
             self.poll_activity()
 
-    def sync_advanced(self, owner, status_error):
-        self.connection.set_status(
-            owner.status_label.text().removeprefix("●  "),
-            "ready"
-            if getattr(owner, "_connection_ready", False) and not status_error
-            else "neutral",
-        )
-        self.connect_button.setText(owner.connect_button.text())
-        self.connect_button.setEnabled(owner.connect_button.isEnabled())
-        self.settings_button.setEnabled(not owner.busy)
-        self.setup_button.setEnabled(not owner.busy)
-        text, tone = owner.desktop_state_pill._status
-        self.control_state.set_status(
-            "Trạng thái chưa cập nhật" if status_error else text,
-            "neutral" if status_error else tone,
-        )
-        self.control_hint.setText(
-            "Không lấy được trạng thái mới. Nút tạm dừng Windows vẫn dùng được."
-            if status_error
-            else owner.desktop_pause_status.text()
-        )
-        self.pause_button.setEnabled(owner.desktop_pause_button.isEnabled())
-        self.pause_button.setToolTip(
-            "Tạm dừng thao tác Windows. Browser nền vẫn theo quyền đã cấp.\n"
-            + owner.desktop_hotkey_hint.text()
-        )
-        self.resume_button.setEnabled(owner.desktop_resume_button.isEnabled())
-        handed_off = getattr(owner, "_browser_handed_off", False)
-        self.handoff_button.setText(
-            "Trả về cho AI" if handed_off else "Tôi đăng nhập browser"
-        )
-        self.handoff_button.setEnabled(
-            not owner.busy
-            and not status_error
-            and (
-                owner.browser_background_button.isEnabled()
-                if handed_off
-                else owner.browser_login_button.isEnabled()
-            )
-        )
-        self.stop_button.setEnabled(owner.host_stop_button.isEnabled())
-
     def poll_activity(self):
-        if self.worker is not None or self.owner._closing:
+        if self.worker is not None or self.owner._closing or not isValid(self):
             return
         worker = Worker(self.feed.poll)
         self.worker = worker
 
         def done(events):
             self.worker = None
+            if not isValid(self) or not isValid(self.owner) or self.owner._closing:
+                return
             self._activity_unavailable = False
             self.events = events
             self.activity_note.setText(self.note)
@@ -261,6 +240,8 @@ class QuickControls(QDialog):
 
         def failed(_message):
             self.worker = None
+            if not isValid(self) or not isValid(self.owner) or self.owner._closing:
+                return
             self._activity_unavailable = True
             self.activity_note.setText(
                 tr_text(
@@ -270,7 +251,10 @@ class QuickControls(QDialog):
             )
             self.render_activity()
 
-        worker.start(done, failed)
+        try:
+            worker.start(done, failed)
+        except Exception:
+            failed("")
 
     def render_activity(self):
         title, detail, tone = summary(self.events)

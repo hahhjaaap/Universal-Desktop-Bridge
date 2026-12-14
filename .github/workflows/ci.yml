@@ -58,6 +58,9 @@ jobs:
         if: runner.os == 'Linux'
         # Chrome needs a live session bus, even with headless rendering.
         run: dbus-run-session -- python -m pytest --junitxml="${{ runner.temp }}/udb-tests.xml"
+      - name: Check native Orbit display scaling
+        if: runner.os == 'Windows' && matrix.python == '3.12'
+        run: python tools/check_gui_scaling.py
       - name: Report simulated UDB subsystem coverage
         if: success()
         run: python tools/report_system_simulation.py --junitxml "${{ runner.temp }}/udb-tests.xml" --output "${{ runner.temp }}/udb-simulation.json" --require-domains
@@ -148,14 +151,14 @@ jobs:
       - run: .\dist\udb.exe --version
       - run: .\dist\udb.exe tools
       - run: python tools/check_frozen.py dist/udb.exe --expected-revision ${{ github.sha }}
-      - name: Check frozen compact controls and native GUI
-        run: .\dist\udb.exe _worker core --gui-check --gui-qa-dir "${{ runner.temp }}/udb-quick-ui"
+      - name: Check frozen unified GUI at 100 to 175 percent scaling
+        run: python tools/check_gui_scaling.py --executable dist/udb.exe --preview-dir "${{ runner.temp }}/udb-quick-ui"
       - name: Upload compact GUI previews
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: compact-gui-previews
-          path: ${{ runner.temp }}/udb-quick-ui/*.png
+          path: ${{ runner.temp }}/udb-quick-ui/**/*.png
           retention-days: 3
       - name: Exercise managed update and rollback on Windows
         run: |

@@ -26,6 +26,7 @@ from .bridge_style import Button, Glyph, box, card, language, line, text, vector
 from .bridge_style import strings as tr_text
 from .core import PolicyError
 from .ui_theme import current_theme
+from .workspace_components import page
 
 COLUMNS = ["Lúc", "Công cụ", "Trạng thái", "Thời gian", "Mã gọi"]
 READ_ERRORS = (OSError, ValueError, PolicyError, sqlite3.Error)
@@ -116,7 +117,9 @@ class LiveWindow(QWidget):
         self.feed = ActivityFeed(home, retain_transitions=True)
         self.previous = None
         self.filter = ""
-        layout = box(self, pad=0 if embedded else 24, gap=16)
+        outer = box(self, pad=0 if embedded else 24, gap=16)
+        scroll, layout = page()
+        outer.addWidget(scroll)
         if not embedded:
             layout.addLayout(
                 line(Glyph("brand", 34), text("UDB Live", "Heading"), None)

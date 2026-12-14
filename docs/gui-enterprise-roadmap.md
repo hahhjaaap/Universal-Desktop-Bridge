@@ -50,7 +50,7 @@ Pre-redesign code and behaviors identified for preservation:
 - `src/udb/manager_widgets.py`: original hard-coded dark QSS theme (superseded in source by `ui_theme.py` light/dark tokens); custom-painted `MotionButton`; `StatusPill`; accessibility labels are evolving.
 - `src/udb/manager_quick.py`: compact 480×670 controls, tray, local pause, browser handoff, recent activity. It is not a full task progress monitor.
 - `src/udb/manager_dialogs.py`: local-only approval with complete content/diff tabs, explicit checkbox, second local confirmation and expiry. Never weaken these checks to simplify UX.
-- `src/udb/manager_host.py`, `manager_refresh.py`: host/workspace controls and status polling; current local/tunnel readiness is not proof of real ChatGPT end-to-end connectivity.
+- `src/udb/workspace_computer.py`, `workspace_projects.py`, `workspace_connection.py`: embedded workspace controls and status polling; current local/tunnel readiness is not proof of real ChatGPT end-to-end connectivity.
 - `tests/test_manager_ui.py`, `tests/test_quick_controls.py`, `src/udb/manager_selftest.py`: regression and synthetic screenshot entry points. Preserve their current safety invariants.
 
 **Non-goals:** no Electron rewrite; no QML migration without a measured reason; no remote GUI privilege setter; no replacing UDB's security engine; no Windows shell/UAC bypass; no new all-powerful `auto approve` control; no claim of 100% security.

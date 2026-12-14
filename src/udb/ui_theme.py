@@ -182,6 +182,7 @@ QMessageBox QPushButton:hover, QInputDialog QPushButton:hover { background:$hove
 QMessageBox QPushButton:focus, QInputDialog QPushButton:focus { border:2px solid $focus; }
 
 QFrame#Rail {background:$panel;border-right:1px solid $line;}
+QWidget#RailContent {background:$panel;}
 QFrame#Surface {background:$panel;border:1px solid $line;border-radius:18px;}
 QWidget#Stage, QDialog#Setup {background:$bg;}
 QLabel#Wordmark {font-weight:800;font-size:25px;letter-spacing:-1px;}

@@ -18,6 +18,15 @@ from .host_inbox_wake import InboxWake
 from .resources import LIMITS
 
 
+class HostNotReady(PolicyError):
+    """Local preflight refused a call before any command was published.
+
+    Only the readiness check in command() raises this exception. Errors
+    returned by a worker or after publishing a request remain PolicyError:
+    their outcome may be unknown and must not be retried automatically.
+    """
+
+
 def _read_json(path, limit, encoding="utf-8"):
     with path.open("rb") as stream:
         raw = stream.read(limit + 1)
@@ -146,7 +155,7 @@ def command(agent, op, **args):
             brief=args.get("arguments", {}).get("brief") is True,
         )
     if not s.get("worker_ready") and op not in ("close", "stop_all"):
-        raise PolicyError("Run udb to start the background agent first")
+        raise HostNotReady("Run udb to start the background agent first")
     if op == "computer":
         mode = args.get("mode")
         arguments = args.get("arguments", {})

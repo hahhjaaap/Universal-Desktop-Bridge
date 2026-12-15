@@ -10,9 +10,11 @@ import subprocess
 import sys
 import tempfile
 import time
+from functools import partial
 from pathlib import Path
 
 from udb.core import Agent
+from udb.host_client import HostNotReady
 from udb.host_client import command as host_command
 from udb.host_client import status as host_status
 from udb.launcher import child_environment, worker_command
@@ -43,10 +45,33 @@ def _wait_for_fixture_host(agent, process, session_id, *, timeout=12):
     raise RuntimeError("Disposable browser worker heartbeat did not become ready")
 
 
-def _browser_postcondition_ab(agent, args, *, trials=5):
+def _fixture_command(process, agent, op, **args):
+    """Recover only from an explicit pre-publication refusal in disposable QA.
+
+    A monitor heartbeat can briefly become unavailable during a loaded
+    runner's acceptance sequence. Wait for fresh, matching host status
+    rather than extending the production freshness window. No request that
+    reached the mailbox, timed out, or returned an error is replayed.
+    """
+    for attempt in range(3):
+        try:
+            return host_command(agent, op, **args)
+        except HostNotReady:
+            if attempt == 2 or op != "browser":
+                raise
+            print(
+                "QA host preflight refused before publication; waiting for heartbeat",
+                file=sys.stderr,
+                flush=True,
+            )
+            _wait_for_fixture_host(agent, process, args["session_id"])
+
+
+def _browser_postcondition_ab(agent, args, *, trials=5, rpc=None):
     """Time both FastPath variants on one warm Windows browser and mailbox."""
     if not 1 <= trials <= 50:
         raise ValueError("Browser A/B trials must be between 1 and 50")
+    rpc = host_command if rpc is None else rpc
     windows_ms = {"legacy": [], "postcondition": []}
     page = 1
     for trial in range(trials):
@@ -71,7 +96,7 @@ def _browser_postcondition_ab(agent, args, *, trials=5):
                 }
             )
             started = time.perf_counter()
-            result = host_command(
+            result = rpc(
                 agent,
                 "browser",
                 action="fastpath",
@@ -138,10 +163,11 @@ def browser_fixture(*, ab_trials=5):
                 agent = Agent(home)
                 args = dict(session_id=issued["session_id"], tab_id=issued["tab_id"])
                 _wait_for_fixture_host(agent, process, args["session_id"])
-                row = host_command(agent, "browser", action="read", **args)
+                fixture_host = partial(_fixture_command, process)
+                row = fixture_host(agent, "browser", action="read", **args)
                 assert row["title"] == "UDB owned fixture"
                 value = "UDB Unicode kiểm thử"
-                assert host_command(
+                assert fixture_host(
                     agent,
                     "browser",
                     action="fill",
@@ -149,14 +175,14 @@ def browser_fixture(*, ab_trials=5):
                     value=value,
                     **args,
                 )["ok"]
-                assert host_command(
+                assert fixture_host(
                     agent, "browser", action="click", selector="#confirm", **args
                 )["ok"]
                 assert (
                     value
-                    in host_command(agent, "browser", action="read", **args)["text"]
+                    in fixture_host(agent, "browser", action="read", **args)["text"]
                 )
-                selected = host_command(
+                selected = fixture_host(
                     agent,
                     "browser",
                     action="select_option",
@@ -165,7 +191,7 @@ def browser_fixture(*, ab_trials=5):
                     **args,
                 )
                 assert selected["ok"] and selected["value"] == "VN"
-                assert host_command(
+                assert fixture_host(
                     agent,
                     "browser",
                     action="fill",
@@ -177,7 +203,7 @@ def browser_fixture(*, ab_trials=5):
                     ("#disabled", "disabled"),
                     ("#readonly", "readonly"),
                 ):
-                    result = host_command(
+                    result = fixture_host(
                         agent,
                         "browser",
                         action="fill",
@@ -186,7 +212,7 @@ def browser_fixture(*, ab_trials=5):
                         **args,
                     )
                     assert result["error"] == error and not result.get("timed_out")
-                image = host_command(agent, "browser", action="screenshot", **args)
+                image = fixture_host(agent, "browser", action="screenshot", **args)
                 assert base64.b64decode(image["png_base64"]).startswith(
                     b"\x89PNG\r\n\x1a\n"
                 )
@@ -203,33 +229,33 @@ def browser_fixture(*, ab_trials=5):
                         {"action": "read"},
                     ],
                 )
-                batch = host_command(agent, "browser", action="batch", **batch_args)
+                batch = fixture_host(agent, "browser", action="batch", **batch_args)
                 assert batch["ok"] and batch["completed_steps"] == 3
                 assert "Batch acceptance" in batch["results"][2]["result"]["text"]
-                repeated = host_command(agent, "browser", action="batch", **batch_args)
+                repeated = fixture_host(agent, "browser", action="batch", **batch_args)
                 assert repeated["cached_result"] and repeated["replayed"] is False
-                receipt = host_command(
+                receipt = fixture_host(
                     agent, "browser", action="batch_status", **batch_args
                 )
                 assert (
                     receipt["state"] == "completed" and receipt["completed_steps"] == 3
                 )
                 postcondition_ab = _browser_postcondition_ab(
-                    agent, args, trials=ab_trials
+                    agent, args, trials=ab_trials, rpc=fixture_host
                 )
-                capture = host_command(agent, "browser", action="capture_start", **args)
+                capture = fixture_host(agent, "browser", action="capture_start", **args)
                 assert capture["active"] and capture["target_fps"] == 1
-                cached = host_command(
+                cached = fixture_host(
                     agent, "browser", action="cached_screenshot", **args
                 )
                 assert cached["cached"] and cached["age_ms"] <= 3000
                 assert base64.b64decode(cached["png_base64"]).startswith(
                     b"\x89PNG\r\n\x1a\n"
                 )
-                assert host_command(agent, "browser", action="capture_stop", **args)[
+                assert fixture_host(agent, "browser", action="capture_stop", **args)[
                     "stopped"
                 ]
-                assert host_command(agent, "close", session_id=args["session_id"])[
+                assert fixture_host(agent, "close", session_id=args["session_id"])[
                     "closed"
                 ]
                 assert not (agent.state / "computer-access.dpapi").exists()

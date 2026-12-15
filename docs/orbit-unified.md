@@ -58,8 +58,16 @@ python tools/check_gui_scaling.py --executable dist/udb.exe --preview-dir frozen
 ```
 
 The tool starts a new process for each `QT_SCALE_FACTOR` (1, 1.25, 1.5, 1.75)
-before QApplication creation and asserts the actual pixel ratio. The source
-and frozen Windows CI gates exercise all pages, compact/wide layouts, both
+before QApplication creation and asserts the actual pixel ratio. Windows CI
+prepares a 1920 × 1080 physical desktop using the built-in ServerCore
+display-resolution cmdlet on disposable GitHub-hosted runners only. Both
+native and frozen checks still require the exact 720 × 390 logical client
+area, with room for Windows decorations. A 1024 × 768 physical desktop at
+150% or 175% cannot provide that width; such smaller logical desktops are
+outside this full-window acceptance matrix, not silently passed or skipped.
+Local validation requires sufficient display area and never changes display
+settings automatically. The source and frozen Windows CI gates exercise all
+pages, compact/wide layouts, both
 languages/themes, sanitized activity, real synthetic proposals, no second
 manager, local pause, and absence of new grants or child processes. Tests use
 disposable profiles and never modify an installed user's configuration.

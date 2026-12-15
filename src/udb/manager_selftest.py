@@ -177,9 +177,18 @@ def _visit_pages(app, window, captures, *, full_matrix):
     available = window.screen().availableGeometry()
     wide = (1140, 750)
     if app.platformName() == "windows":
+        # Fail explicitly if the runner cannot host the supported compact
+        # client area plus native decorations. Never silently shrink or skip
+        # the requested layout checks at a higher scale.
+        assert available.width() >= 744 and available.height() >= 446, (
+            "Windows test display is too small for the 720x390 client area",
+            available.size().toTuple(),
+            window.devicePixelRatioF(),
+            "Use a larger physical display or lower Windows scaling",
+        )
         wide = (
-            max(720, min(wide[0], available.width() - 24)),
-            max(390, min(wide[1], available.height() - 56)),
+            min(wide[0], available.width() - 24),
+            min(wide[1], available.height() - 56),
         )
     viewports = ((720, 390), wide) if full_matrix else ((720, 390),)
     for locale in locales:

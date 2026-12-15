@@ -58,8 +58,23 @@ jobs:
         if: runner.os == 'Linux'
         # Chrome needs a live session bus, even with headless rendering.
         run: dbus-run-session -- python -m pytest --junitxml="${{ runner.temp }}/udb-tests.xml"
+      - name: Prepare native GUI test display
+        if: runner.os == 'Windows' && matrix.python == '3.12'
+        # Hosted Windows VMs start at 1024x768. At 150/175% that is
+        # smaller than Orbit's supported 720x390 logical client area.
+        # Configure only the disposable CI desktop, never an owner PC.
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
+            throw 'Display setup requires a disposable GitHub-hosted runner.'
+          }
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          Get-DisplayResolution
       - name: Check native Orbit display scaling
         if: runner.os == 'Windows' && matrix.python == '3.12'
+        env:
+          QT_QPA_PLATFORM: windows
         run: python tools/check_gui_scaling.py
       - name: Report simulated UDB subsystem coverage
         if: success()
@@ -151,7 +166,21 @@ jobs:
       - run: .\dist\udb.exe --version
       - run: .\dist\udb.exe tools
       - run: python tools/check_frozen.py dist/udb.exe --expected-revision ${{ github.sha }}
+      - name: Prepare frozen GUI test display
+        # Hosted Windows VMs start at 1024x768. At 150/175% that is
+        # smaller than Orbit's supported 720x390 logical client area.
+        # Configure only the disposable CI desktop, never an owner PC.
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
+            throw 'Display setup requires a disposable GitHub-hosted runner.'
+          }
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          Get-DisplayResolution
       - name: Check frozen unified GUI at 100 to 175 percent scaling
+        env:
+          QT_QPA_PLATFORM: windows
         run: python tools/check_gui_scaling.py --executable dist/udb.exe --preview-dir "${{ runner.temp }}/udb-quick-ui"
       - name: Upload compact GUI previews
         continue-on-error: true

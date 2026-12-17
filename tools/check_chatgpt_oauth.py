@@ -1,8 +1,9 @@
-"""Public, fail-closed diagnostic for ChatGPT -> Cloudflare Access -> UDB MCP.
+"""Public, fail-closed diagnostic for MCP client -> Cloudflare Access -> UDB MCP.
 
+Supports the official ChatGPT and Claude remote-connector OAuth callbacks.
 The default checks are read-only. --register-client explicitly creates a
 disposable OAuth DCR client, never performs user login and never requests tokens.
-This is not a substitute for an authenticated ChatGPT -> Windows MCP acceptance.
+This is not a substitute for an authenticated client -> Windows MCP acceptance.
 """
 
 import argparse
@@ -13,6 +14,21 @@ from urllib import error, parse, request
 
 PUBLIC_CALLBACK = "https://chatgpt.com/connector_platform_oauth_redirect"
 CALLBACK_PATTERN = re.compile(r"/connector/oauth/[A-Za-z0-9_-]{1,128}\Z")
+# Claude custom connectors (claude.ai, Claude Desktop, Cowork, mobile) all
+# broker OAuth through Anthropic's cloud and use this single exact callback.
+CLAUDE_CALLBACK = "https://claude.ai/api/mcp/auth_callback"
+CLIENTS = {
+    "chatgpt": {
+        "callback": PUBLIC_CALLBACK,
+        "client_name": "UDB disposable staging preflight",
+        "grant_types": ["authorization_code"],
+    },
+    "claude": {
+        "callback": CLAUDE_CALLBACK,
+        "client_name": "UDB disposable Claude staging preflight",
+        "grant_types": ["authorization_code", "refresh_token"],
+    },
+}
 DEVICE_PATTERN = re.compile(r"[0-9a-f]{32}\Z")
 UA = "UDB-ChatGPT-OAuth-Preflight/1.0"
 TIMEOUT = 12
@@ -47,7 +63,13 @@ def staging_account_resource(relay):
     return staging_origin(relay) + "/v1/account/mcp"
 
 
-def validate_callback(callback):
+def validate_callback(callback, client="chatgpt"):
+    if client == "claude":
+        if callback != CLAUDE_CALLBACK:
+            raise ValueError("Only the exact official Claude OAuth callback is allowed")
+        return callback
+    if client != "chatgpt":
+        raise ValueError("Unknown MCP client profile")
     parsed = parse.urlsplit(callback)
     if (
         parsed.scheme != "https"
@@ -120,7 +142,10 @@ def check(
     callback=None,
     register_client=False,
     opener=None,
+    client="chatgpt",
 ):
+    if client not in CLIENTS:
+        raise ValueError("Unknown MCP client profile")
     if account_fleet and device_id is not None:
         raise ValueError("Fleet account preflight must not select a device ID")
     resource = (
@@ -129,7 +154,8 @@ def check(
         else staging_resource(relay, device_id)
     )
     if register_client:
-        validate_callback(callback or "")
+        callback = callback or CLIENTS[client]["callback"]
+        validate_callback(callback, client)
     opener = opener or request.build_opener(NoRedirect())
     parsed = parse.urlsplit(resource)
     origin = parsed.scheme + "://" + parsed.netloc
@@ -198,24 +224,35 @@ def check(
         "dcr": "not_tested",
         "authenticated_chatgpt_mcp": "not_tested",
     }
+    if client != "chatgpt":
+        report["client"] = client
+        report["authenticated_" + client + "_mcp"] = "not_tested"
     if not register_client:
         return report
-    status, _, client = http(
+    status, _, registered = http(
         opener,
         registration,
         method="POST",
         data={
-            "client_name": "UDB disposable staging preflight",
+            "client_name": CLIENTS[client]["client_name"],
             "redirect_uris": [callback],
-            "grant_types": ["authorization_code"],
+            "grant_types": CLIENTS[client]["grant_types"],
             "response_types": ["code"],
             "token_endpoint_auth_method": "none",
         },
     )
-    client_id = client.get("client_id")
+    client_id = registered.get("client_id")
     if status != 201 or not isinstance(client_id, str) or not client_id:
+        # The AS error code is a fixed OAuth category, never a secret.
+        code = registered.get("error")
+        code = (
+            code
+            if isinstance(code, str) and re.fullmatch(r"[a-z_]{1,64}", code)
+            else "unknown"
+        )
         raise ValueError(
-            "OAuth DCR registration failed (verify ChatGPT callback allowlist)"
+            "OAuth DCR registration failed (" + code + "; verify the Access "
+            "Managed OAuth allowed redirect URIs include " + callback + ")"
         )
     challenge = secrets.token_urlsafe(48)[:64]
     params = {
@@ -227,6 +264,9 @@ def check(
         "code_challenge_method": "S256",
         "resource": resource,
     }
+    if client == "claude":
+        # Claude requests the scope advertised by WWW-Authenticate / RFC 9728.
+        params["scope"] = "udb:read"
     status, headers, _ = http(
         opener,
         authorize + "?" + parse.urlencode(params),
@@ -267,7 +307,8 @@ def main(argv=None):
         help="Shared account MCP resource; no device ID",
     )
     parser.add_argument("--register-client", action="store_true")
-    parser.add_argument("--callback", default=PUBLIC_CALLBACK)
+    parser.add_argument("--client", choices=sorted(CLIENTS), default="chatgpt")
+    parser.add_argument("--callback", help="Defaults to the client's official callback")
     args = parser.parse_args(argv)
     try:
         report = check(
@@ -276,6 +317,7 @@ def main(argv=None):
             account_fleet=args.account_fleet,
             callback=args.callback,
             register_client=args.register_client,
+            client=args.client,
         )
     except (ValueError, error.URLError, OSError) as exc:
         print(json.dumps({"result": "failed", "reason": str(exc)[:180]}))

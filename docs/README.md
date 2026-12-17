@@ -12,6 +12,7 @@ approved environment; no document authorizes a production deployment.
 
 - [Attended device setup and ChatGPT authorization](automatic-setup.md)
 - [Connect UDB to ChatGPT](chatgpt-plugin-setup.md)
+- [Connect UDB to Claude](claude-connector-setup.md)
 - [Compact local controls](compact-controls.md)
 - [Current UDB source and Windows release](current-version.md)
 - [Orbit Desktop — local Windows GUI](gui-user-guide.md)

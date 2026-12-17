@@ -126,7 +126,8 @@ verified setup handoff or `udb mcp-config`; never invent a new URL.
 [Automatic setup and recovery](docs/automatic-setup.md) ·
 [Account Fleet](docs/account-fleet-mcp.md) ·
 [Pairing checklist](docs/pairing-checklist-vi.md) ·
-[ChatGPT connection](docs/chatgpt-plugin-setup.md)
+[ChatGPT connection](docs/chatgpt-plugin-setup.md) ·
+[Claude connection](docs/claude-connector-setup.md)
 
 ## Everyday commands
 

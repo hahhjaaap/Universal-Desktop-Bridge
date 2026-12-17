@@ -30,7 +30,10 @@ resource and a separate Access audience for browser device approval. The
 staging OAuth profile uses Dynamic Client Registration and PKCE. The
 historically reviewed ChatGPT callback patterns were
 `https://chatgpt.com/connector/oauth/*` and
-`https://chatgpt.com/connector_platform_oauth_redirect`.
+`https://chatgpt.com/connector_platform_oauth_redirect`. Claude custom
+connectors additionally require the exact callback
+`https://claude.ai/api/mcp/auth_callback`; see
+[Connect UDB to Claude](claude-connector-setup.md).
 Reconfirm the callback requirements of the actual client before deployment.
 Never broaden an Access policy merely to pass discovery.
 

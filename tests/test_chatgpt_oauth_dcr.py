@@ -7,6 +7,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 
 from tools.check_chatgpt_oauth import (
+    CLAUDE_CALLBACK,
     PUBLIC_CALLBACK,
     check,
     staging_account_resource,
@@ -117,9 +118,17 @@ class Response(io.BytesIO):
 
 class StubOpener:
     def __init__(
-        self, *, missing_challenge=False, reject_callback=False, resource=RESOURCE
+        self,
+        *,
+        missing_challenge=False,
+        reject_callback=False,
+        resource=RESOURCE,
+        callback=PUBLIC_CALLBACK,
     ):
         self.requests = []
+        self.callback = callback
+        self.registrations = []
+        self.authorizations = []
         self.missing_challenge = missing_challenge
         self.reject_callback = reject_callback
         self.resource = resource
@@ -160,14 +169,23 @@ class StubOpener:
             )
         if u.path.endswith("/registration"):
             if self.reject_callback:
-                return Response(400, {"error": "invalid_client_metadata"})
+                return Response(
+                    400,
+                    {
+                        "error": "invalid_redirect_uri",
+                        "error_description": "redirect_uri is not allowed",
+                    },
+                )
             body = json.loads(req.data)
-            assert body["redirect_uris"] == [PUBLIC_CALLBACK]
+            self.registrations.append(body)
+            assert body["redirect_uris"] == [self.callback]
             assert body["token_endpoint_auth_method"] == "none"
             return Response(201, {"client_id": "disposable-test-client"})
         if u.path.endswith("/authorization"):
             query = parse_qs(u.query)
+            self.authorizations.append(query)
             assert query["code_challenge_method"] == ["S256"]
+            assert query["redirect_uri"] == [self.callback]
             if query["resource"] == [self.resource]:
                 return Response(
                     302,
@@ -214,4 +232,73 @@ def test_blocked_callback_reported_as_dcr_failure():
             callback=PUBLIC_CALLBACK,
             register_client=True,
             opener=StubOpener(reject_callback=True),
+        )
+
+
+def test_claude_callback_is_exact_official_value_only():
+    assert validate_callback(CLAUDE_CALLBACK, "claude") == CLAUDE_CALLBACK
+    for callback in [
+        PUBLIC_CALLBACK,
+        "https://claude.ai/api/mcp/auth_callback/extra",
+        "https://claude.ai/api/mcp/auth_callback?x=1",
+        "http://claude.ai/api/mcp/auth_callback",
+        "https://claude.ai.evil.example/api/mcp/auth_callback",
+        "https://claude.ai/api/mcp/*",
+    ]:
+        with pytest.raises(ValueError):
+            validate_callback(callback, "claude")
+    with pytest.raises(ValueError):
+        validate_callback(CLAUDE_CALLBACK, "chatgpt")
+    with pytest.raises(ValueError):
+        validate_callback(CLAUDE_CALLBACK, "other")
+
+
+def test_unknown_client_profile_rejected_before_network():
+    opener = StubOpener()
+    with pytest.raises(ValueError, match="Unknown MCP client"):
+        check(ORIGIN, DEVICE, client="other", opener=opener)
+    assert opener.requests == []
+
+
+@pytest.mark.parametrize("account_fleet", [False, True])
+def test_claude_dcr_uses_official_callback_and_flows_to_login(account_fleet):
+    resource = ACCOUNT_RESOURCE if account_fleet else RESOURCE
+    opener = StubOpener(resource=resource, callback=CLAUDE_CALLBACK)
+    report = check(
+        ORIGIN,
+        None if account_fleet else DEVICE,
+        account_fleet=account_fleet,
+        register_client=True,
+        client="claude",
+        opener=opener,
+    )
+    assert report["client"] == "claude"
+    assert report["dcr"] == "registered_callback_validated"
+    assert report["wrong_resource"] == "denied"
+    assert report["authenticated_claude_mcp"] == "not_tested"
+    (body,) = opener.registrations
+    assert body["redirect_uris"] == [CLAUDE_CALLBACK]
+    assert body["grant_types"] == ["authorization_code", "refresh_token"]
+    assert body["token_endpoint_auth_method"] == "none"
+    assert opener.authorizations[0]["resource"] == [resource]
+    assert opener.authorizations[0]["scope"] == ["udb:read"]
+    assert not any("token" in path for _, path in opener.requests)
+
+
+def test_chatgpt_dcr_request_unchanged_by_claude_profile():
+    opener = StubOpener()
+    check(ORIGIN, DEVICE, register_client=True, opener=opener)
+    (body,) = opener.registrations
+    assert body["grant_types"] == ["authorization_code"]
+    assert "scope" not in opener.authorizations[0]
+
+
+def test_claude_blocked_callback_names_redirect_allowlist():
+    with pytest.raises(ValueError, match="invalid_redirect_uri.*auth_callback"):
+        check(
+            ORIGIN,
+            DEVICE,
+            register_client=True,
+            client="claude",
+            opener=StubOpener(reject_callback=True, callback=CLAUDE_CALLBACK),
         )

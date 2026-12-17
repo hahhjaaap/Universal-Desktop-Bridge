@@ -1,13 +1,13 @@
 # Current UDB source and Windows release
 
-| Surface | Status when preparing v0.17.0 | How to verify |
+| Surface | Current baseline | How to verify |
 | --- | --- | --- |
-| Candidate source | 0.17.0 (not yet published) | `git rev-parse HEAD` and `src/udb/_version.py` |
-| Published Windows release | [v0.16.0](https://github.com/hahhjaaap/Universal-Desktop-Bridge/releases/tag/v0.16.0), published 2026-12-13 | [GitHub Releases](https://github.com/hahhjaaap/Universal-Desktop-Bridge/releases) |
+| Development source | Unreleased unified Orbit changes after 0.17.0; version bump belongs to the next release | `git rev-parse HEAD` and `src/udb/_version.py` |
+| Published Windows release | [v0.17.0](https://github.com/hahhjaaap/Universal-Desktop-Bridge/releases/tag/v0.17.0), published 2026-12-14 | [GitHub Releases](https://github.com/hahhjaaap/Universal-Desktop-Bridge/releases) |
 | Installed Windows executable | Per device | `udb version --json` and `udb doctor --json` |
 | Cloudflare relay and ChatGPT | Per deployment and grant | Worker deployment identity, MCP discovery and an authorized read-only call |
 
-The published 0.16.0 tag points to `26de3393bfdc770f2694af7ef3db0fbe9f07d7d1`.
+The previous 0.16.0 tag points to `26de3393bfdc770f2694af7ef3db0fbe9f07d7d1`.
 The integrated 0.17 candidate includes the native game improvements, attended
 setup/Fleet changes and Orbit Desktop from PRs #305–307. The PR #307 head
 passed its five CI workflows and 118 focused Windows source tests. These
@@ -20,6 +20,12 @@ workflows and merged as `b28c6cb6d7bc5305106e0043332e607c0cb96d86`.
 The Phase 1 and Phase 2 benchmarks are local, historical evidence, not the
 end-to-end release gate. No result above proves live sign-in/reboot,
 paired-device acceptance or publication of the exact 0.17 artifact.
+
+The published v0.17.0 release points to
+`de8350579af539ffdd974f39af46510b4f8660cb`. Its installed GUI still includes the
+separate Advanced window. The [unified workspace update](orbit-unified.md)
+removes that window in source; it has not been installed or published by this
+change. Compare full build revisions, not just the development version string.
 
 ## Release approval
 

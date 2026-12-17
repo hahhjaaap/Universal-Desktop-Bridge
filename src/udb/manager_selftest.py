@@ -1,445 +1,420 @@
-"""Disposable GUI integration self-test kept outside the runtime UI module."""
+"""Disposable acceptance checks for the single Orbit workspace.
+
+The same entry point runs from source and the packaged Windows executable. It
+never opens a real profile, starts a Cloud Agent, or approves a proposed change.
+"""
 
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 
-def self_test(preview_dir=None):
-    """Exercise the frozen Qt UI with disposable synthetic data, not the user's state."""
-    import tempfile
+def _bounds(widget, owner):
+    from PySide6.QtCore import QPoint, QRect
 
+    return QRect(widget.mapTo(owner, QPoint(0, 0)), widget.size())
+
+
+def assert_page_layout(window):
+    """Catch the compressed labels/overlapping cards seen in the old Advanced UI."""
+    from PySide6.QtWidgets import QLabel, QScrollArea
+
+    page = window.stack.currentWidget()
+    for control in (window.heading, window.quick, window.pause, window.cut):
+        if control.isVisible():
+            assert window.rect().contains(_bounds(control, window)), (
+                "Persistent control lies outside the window",
+                window.stack.currentIndex(),
+                control.text(),
+                _bounds(control, window),
+            )
+    for scroll in page.findChildren(QScrollArea) + [page]:
+        if isinstance(scroll, QScrollArea):
+            assert scroll.horizontalScrollBar().maximum() == 0, (
+                "Page overflows horizontally",
+                window.stack.currentIndex(),
+                scroll.objectName(),
+            )
+            if scroll.widget() is not None:
+                assert scroll.widget().width() <= scroll.viewport().width(), (
+                    "Scroll content is clipped horizontally",
+                    window.stack.currentIndex(),
+                )
+    labels = [
+        label
+        for label in page.findChildren(QLabel)
+        if label.isVisibleTo(window) and label.text().strip()
+    ]
+    for label in labels:
+        required = (
+            label.heightForWidth(label.width())
+            if label.wordWrap()
+            else label.fontMetrics().height()
+        )
+        assert label.height() >= required, (
+            "Text was compressed vertically",
+            window.stack.currentIndex(),
+            label.text(),
+            label.size(),
+            required,
+        )
+    for index, label in enumerate(labels):
+        for other in labels[index + 1 :]:
+            if label.parentWidget() is other.parentWidget():
+                assert not label.geometry().intersects(other.geometry()), (
+                    "Sibling labels overlap",
+                    window.stack.currentIndex(),
+                    label.text(),
+                    other.text(),
+                )
+
+
+def _seed_history(controller):
+    """Seed bounded literal source/log data without invoking a runner."""
+    jid = "a" * 32
+    job = controller.agent.state / "jobs" / jid
+    (job / "input").mkdir(parents=True)
+    (job / "output").mkdir()
+    script = 'print("<b>literal source</b>")\n'
+    (job / "input" / "task.py").write_text(script, encoding="utf-8")
+    (job / "output" / "output.log").write_text(
+        "old line\n" * 5000 + "live <b>literal output</b>\n", encoding="utf-8"
+    )
+    with controller.agent.connect() as db:
+        db.execute(
+            "INSERT INTO jobs VALUES (?,?,?)",
+            (
+                jid,
+                "reviewing",
+                json.dumps({"project": "demo", "language": "python"}),
+            ),
+        )
+    return script
+
+
+def _review_without_approving(window, source, request, captures):
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
-    from PySide6.QtWidgets import QLabel, QWidget
+    from PySide6.QtWidgets import QApplication
 
-    from .desktop import DesktopController
-    from .manager import ApprovalDialog, MainWindow, SourceDialog, make_app
+    from . import desktop_vm
+    from .manager_dialogs import ApprovalDialog, SourceDialog
 
-    app = make_app()
-    app.setProperty("motion", False)
-    captures = Path(preview_dir) if preview_dir else None
-    if captures:
-        captures.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="udb-gui-selftest-") as temp:
-        # Windows temp roots may use an 8.3 alias; Agent stores canonical paths.
-        home = Path(temp).resolve() / "bridge"
-        source = Path(temp).resolve() / "source"
-        source.mkdir()
-        (source / "hello.py").write_text("value = 1\n", encoding="utf-8")
-        ctl = DesktopController(home, monitor=False)
-        ctl.agent.register_local("demo", str(source), True)
-        request = ctl.agent.propose_write(
-            "demo", "gui-proof.py", 'print("<b>literal source</b>")\n', "NEW"
-        )
-        win = MainWindow(home, ctl)
-        win.show()
-        app.processEvents()
-        assert win.projects.topLevelItemCount() == 1
-        assert win.selected_project["id"] == "demo"
-        assert win.review_button.isEnabled()
-        assert win.pending_rows[request["request_id"]]["status"] == "pending"
-        QTest.mouseClick(win.nav_buttons[1], Qt.MouseButton.LeftButton)
-        app.processEvents()
-        assert win.stack.currentIndex() == 1 and win.requests.topLevelItemCount() == 1
-        dialog = ApprovalDialog(ctl.agent, win.pending_rows[request["request_id"]], win)
+    agent = window.agent
+    window.go("projects")
+    tools = window.project_tools
+    assert tools.projects.topLevelItemCount() == 1
+    assert tools.selected_project["id"] == "demo"
+    assert tools.pending_rows[request["request_id"]]["status"] == "pending"
+    assert tools.review_button.isEnabled()
+    window.go("approvals")
+    assert tools.requests.topLevelItemCount() == 1
+    dialog = ApprovalDialog(agent, tools.pending_rows[request["request_id"]], window)
+    try:
         dialog.show()
-        app.processEvents()
+        QApplication.processEvents()
         assert not dialog.approve.isEnabled()
         assert dialog.full.toPlainText() == 'print("<b>literal source</b>")\n'
-        if captures:
-            assert dialog.grab().save(str(captures / "approval-dialog.png"))
         dialog.reviewed.setFocus()
         QTest.keyClick(dialog.reviewed, Qt.Key.Key_Space)
-        app.processEvents()
-        assert dialog.reviewed.isChecked(), "Review checkbox keyboard activation failed"
-        assert dialog.approve.isEnabled()
-        # Intentionally do not click Approve. A checked box must not write anything.
+        assert dialog.reviewed.isChecked() and dialog.approve.isEnabled()
+        if captures:
+            assert dialog.grab().save(str(captures / "approval-dialog.png"))
         assert not (source / "gui-proof.py").exists()
-        assert ctl.agent.request_status(request["request_id"])["status"] == "pending"
+        assert agent.request_status(request["request_id"])["status"] == "pending"
+    finally:
         dialog.reject()
-        app.processEvents()
-        browse = SourceDialog(ctl.agent, "demo", win)
+        dialog.deleteLater()
+        QApplication.processEvents()
+    browse = SourceDialog(agent, "demo", window)
+    try:
         found = False
-        for i in range(browse.files.count()):
-            item = browse.files.item(i)
+        for index in range(browse.files.count()):
+            item = browse.files.item(index)
             entry = item.data(Qt.ItemDataRole.UserRole)
             if entry.get("path") == "hello.py":
                 browse.open_item(item)
                 found = True
                 break
         assert found and browse.code.toPlainText() == "value = 1\n"
-        browse.accept()
-        from . import desktop_vm
+    finally:
+        browse.close()
+        browse.deleteLater()
+        QApplication.processEvents()
+    from unittest.mock import patch
 
-        original_available = desktop_vm.available
-        try:
-            desktop_vm.available = lambda: True
-            proposal = ctl.agent.propose_desktop(
-                "demo", "Synthetic GUI permission preview only", 600
-            )
-        finally:
-            desktop_vm.available = original_available
-        win.refresh()
-        permission = ApprovalDialog(
-            ctl.agent, win.pending_rows[proposal["request_id"]], win
-        )
+    with patch.object(desktop_vm, "available", return_value=True):
+        proposal = agent.propose_desktop("demo", "Synthetic permission preview", 600)
+    window.refresh()
+    permission = ApprovalDialog(
+        agent, tools.pending_rows[proposal["request_id"]], window
+    )
+    try:
         permission.show()
-        app.processEvents()
+        QApplication.processEvents()
         assert permission.is_desktop and not permission.approve.isEnabled()
         assert "Sandbox guest only" in permission.preview.toPlainText()
         if captures:
             assert permission.grab().save(str(captures / "desktop-permission.png"))
+    finally:
         permission.reject()
-        app.processEvents()
-        assert ctl.agent.request_status(proposal["request_id"])["status"] == "pending"
-        # Synthetic history exercises the observer tabs without launching a VM.
-        jid = "a" * 32
-        job = ctl.agent.state / "jobs" / jid
-        (job / "input").mkdir(parents=True)
-        (job / "output").mkdir()
-        script = 'print("<b>visible observer proof</b>")\n'
-        (job / "input" / "task.py").write_text(script, encoding="utf-8")
-        (job / "output" / "output.log").write_text(
-            "old line\n" * 5000 + "live <b>literal output</b>\n", encoding="utf-8"
-        )
-        with ctl.agent.connect() as c:
-            c.execute(
-                "INSERT INTO jobs VALUES (?,?,?)",
-                (
-                    jid,
-                    "reviewing",
-                    json.dumps(
-                        {"project": "demo", "language": "python", "review_seconds": 60}
-                    ),
-                ),
-            )
-        win.refresh()
-        win.jobs.setCurrentItem(win.jobs.topLevelItem(0))
-        win.show_job()
-        assert win.job_script.toPlainText() == script
-        assert "live <b>literal output</b>" in win.job_output.toPlainText()
-        # Exercise real layout and painting, including a first-time page switch,
-        # compact desktop, and both motion settings. Never approve a request.
-        for motion in (False, True):
-            app.setProperty("motion", motion)
-            for width, height in ((1220, 820), (960, 680)):
-                win.resize(width, height)
-                app.processEvents()
-                for i in range(6):
-                    QTest.mouseClick(win.nav_buttons[i], Qt.MouseButton.LeftButton)
-                    QTest.qWait(220)
-                    assert win.stack.currentIndex() == i
-                    page = win.stack.currentWidget()
-                    header = page.findChild(QWidget, "PageHeader")
-                    title = header.findChild(QLabel, "H1")
-                    subtitle = header.findChild(QLabel, "Subtitle")
-                    assert title.isVisible() and subtitle.isVisible()
-                    assert title.height() >= title.fontMetrics().height()
-                    assert title.geometry().bottom() < subtitle.geometry().top(), (
-                        "Header labels overlap"
-                    )
-                    assert header.width() <= page.width() and page.width() > 600
-                    assert (
-                        page.graphicsEffect() is None
-                        and win.stack.graphicsEffect() is None
-                    )
-                    assert win.nav_buttons[i].isVisible()
-                    if i == 0:
-                        assert win.project_path.isReadOnly()
-                        assert win.project_path.text() == str(source)
-                        assert (
-                            win.project_path.parentWidget()
-                            .rect()
-                            .contains(win.project_path.geometry())
-                        ), "Project path overflows its card"
-                    if captures and not motion:
-                        assert win.grab().save(str(captures / f"page-{i}-{width}.png"))
-        # Exercise both palettes on all six existing views. These are local
-        # synthetic screenshots; no permission/connection action is taken.
-        from .ui_theme import apply_theme
-
-        for appearance in ("light", "dark"):
-            apply_theme(app, appearance)
-            win.resize(1220, 820)
-            app.processEvents()
-            for page_index in range(6):
-                win.navigate(page_index)
-                QTest.qWait(20)
-                if captures:
-                    assert win.grab().save(
-                        str(captures / f"page-{page_index}-{appearance}.png")
-                    )
-        assert not (source / "gui-proof.py").exists()
-
-        # Preview only synthetic host metadata; no worker, browser, grant or
-        # external connection is started to produce these images.
-        if captures:
-            from unittest.mock import patch
-
-            from .desktop_control import pause_local
-
-            host = dict(
-                worker_ready=True,
-                enabled=True,
-                emergency_hotkey_available=True,
-                resources=dict(
-                    cpu_percent=12,
-                    ram_percent=38,
-                    available_mib=8192,
-                    admission_ready=True,
-                ),
-                sessions=[
-                    dict(
-                        kind="browser",
-                        session_id="b" * 32,
-                        task="Synthetic preview",
-                        tabs=2,
-                        presentation="background",
-                    )
-                ],
-            )
-            win.resize(1220, 820)
-            win.navigate(5)
-            with patch("udb.host_client.status", return_value=host):
-                for state in ("ready", "owner", "paused"):
-                    host["sessions"] = (
-                        []
-                        if state == "ready"
-                        else [
-                            dict(
-                                kind="browser",
-                                session_id="b" * 32,
-                                task="Synthetic preview",
-                                tabs=2,
-                                presentation="background",
-                            )
-                        ]
-                    )
-                    if host["sessions"]:
-                        host["sessions"][0]["presentation"] = (
-                            "visible" if state == "owner" else "background"
-                        )
-                    pause_local(ctl.agent, state == "paused")
-                    win.refresh()
-                    QTest.qWait(60)
-                    assert win.grab().save(str(captures / f"assistant-{state}.png"))
-                pause_local(ctl.agent, False)
-
-        # The compact view uses only metadata from this disposable owner home.
-        import time
-
-        from .activity import Activity
-        from .desktop_control import paused
-
-        win.refresh()
-        win.open_quick_controls()
-        quick = win.quick_controls
-        quick.resize(480, 700)
-        app.processEvents()
-        writer = Activity(ctl.agent.home)
-        writer.emit(
-            "call", "host_browser", "quick-preview", details={"action": "select_option"}
-        )
-        deadline = time.monotonic() + 5
-        while not quick.events and time.monotonic() < deadline:
-            quick.poll_activity()
-            QTest.qWait(20)
-            time.sleep(0.005)  # Qt test waits must also yield to the Python reader.
-        assert quick.history.topLevelItemCount() == 1
-        assert "Chọn dropdown" in quick.activity_detail.text()
-        for button in (
-            quick.pause_button,
-            quick.resume_button,
-            quick.handoff_button,
-            quick.stop_button,
-            quick.setup_button,
-            quick.expand_button,
-        ):
-            assert button.isVisible()
-            assert quick.rect().contains(button.mapTo(quick, button.rect().center()))
-        quick.resize(480, 560)
-        app.processEvents()
-        assert quick.height() <= 560, f"Compact controls height: {quick.height()}"
-        for button in (
-            quick.pause_button,
-            quick.resume_button,
-            quick.handoff_button,
-            quick.stop_button,
-            quick.setup_button,
-            quick.expand_button,
-        ):
-            assert button.isVisible()
-            assert quick.rect().contains(button.mapTo(quick, button.rect().center()))
-        if captures:
-            assert quick.grab().save(str(captures / "quick-small.png"))
-        quick.resize(480, 700)
-        quick.pause_button.click()
-        assert quick.resume_button.isEnabled() and paused(ctl.agent)
-        if captures:
-            assert quick.grab().save(str(captures / "quick-paused.png"))
-        quick.resume_button.click()
-        assert not paused(ctl.agent)
-        if captures:
-            assert quick.grab().save(str(captures / "quick-activity.png"))
-        # Actual native tray registration is tested when the CI desktop supports it.
-        if quick.install_tray():
-            assert win.close() is False and not win.isVisible()
-            assert not ctl.closed.is_set()
-            assert quick.close() is False
-            quick.tray.hide()
-            win._keep_in_tray = False
-            app.setQuitOnLastWindowClosed(True)
-        quick.hide()
-        win.show()
-        assert not (ctl.agent.state / "computer-access.dpapi").exists()
-
-        # Empty states hide their corresponding tables and disable review.
-        # Expire only the synthetic request in this disposable test database.
-        with ctl.agent.connect() as c:
-            c.execute("UPDATE requests SET created=0")
-        win.refresh()
-        win.navigate(1)
-        QTest.qWait(100)
-        assert win.approval_empty.isVisible() and win.requests.isHidden()
-        assert not win.approval_review.isEnabled()
-        if captures:
-            assert win.grab().save(str(captures / "approvals-empty.png"))
-        assert not (source / "gui-proof.py").exists()
-        win.close()
-        from PySide6.QtCore import QThreadPool
-
-        assert QThreadPool.globalInstance().waitForDone(2000)
-        app.processEvents()
-        ctl.close()
-        _workspace_self_test(app, Path(temp).resolve() / "workspace", captures)
+        permission.deleteLater()
+        QApplication.processEvents()
+    assert agent.request_status(proposal["request_id"])["status"] == "pending"
 
 
-def _workspace_self_test(app, home, captures):
-    """Exercise the shipped workspace with isolated state and inert host services."""
-    from unittest.mock import patch
-
-    from PySide6.QtCore import QPoint, QRect, Qt
+def _visit_pages(app, window, captures, *, full_matrix):
     from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QScrollArea
+
+    locales = ("en", "vi") if full_matrix else ("vi",)
+    appearances = ("light", "dark") if full_matrix else ("dark",)
+    # Native Windows may cap large windows at the current monitor's work
+    # area (unlike the offscreen test platform). Keep the exact compact case;
+    # exercise the wider layout within the actual desktop when possible.
+    available = window.screen().availableGeometry()
+    wide = (1140, 750)
+    if app.platformName() == "windows":
+        # Fail explicitly if the runner cannot host the supported compact
+        # client area plus native decorations. Never silently shrink or skip
+        # the requested layout checks at a higher scale.
+        assert available.width() >= 744 and available.height() >= 446, (
+            "Windows test display is too small for the 720x390 client area",
+            available.size().toTuple(),
+            window.devicePixelRatioF(),
+            "Use a larger physical display or lower Windows scaling",
+        )
+        wide = (
+            min(wide[0], available.width() - 24),
+            min(wide[1], available.height() - 56),
+        )
+    viewports = ((720, 390), wide) if full_matrix else ((720, 390),)
+    for locale in locales:
+        window.go("settings")
+        choice = window.locale_picker.findData(locale)
+        window.locale_picker.setCurrentIndex(choice)
+        window.locale_picker.activated.emit(choice)
+        QTest.qWait(20)
+        assert window.heading.text() == ("Settings" if locale == "en" else "Cài đặt")
+        assert window.controller.settings()["language"] == locale
+        assert not window.startup.isEnabled() and not window.reconnect.isEnabled()
+        for appearance in appearances:
+            window.go("settings")
+            choice = window.appearance.findData(appearance)
+            window.appearance.setCurrentIndex(choice)
+            window.appearance.activated.emit(choice)
+            assert window.controller.settings()["theme"] == appearance
+            for width, height in viewports:
+                window.resize(width, height)
+                QTest.qWait(20)
+                assert window.size().toTuple() == (width, height), (
+                    "Native window did not accept the requested logical size",
+                    (width, height),
+                    window.size().toTuple(),
+                    window.minimumSize().toTuple(),
+                    available.size().toTuple(),
+                    app.platformName(),
+                )
+                assert window.stack.count() == 9
+                for index, button in enumerate(window.nav):
+                    # Scrolling the rail is part of navigating on short screens.
+                    ancestor = button.parentWidget()
+                    while ancestor is not None:
+                        if isinstance(ancestor, QScrollArea):
+                            ancestor.ensureWidgetVisible(button)
+                            break
+                        ancestor = ancestor.parentWidget()
+                    button.click()
+                    QTest.qWait(20)
+                    assert window.stack.currentIndex() == index
+                    assert button.isChecked() and button.accessibleName()
+                    assert window.rect().contains(_bounds(button, window))
+                    assert_page_layout(window)
+                    if captures and (full_matrix or index in (2, 3, 5, 6, 7, 8)):
+                        name = f"workspace-{index}-{locale}-{appearance}-{width}.png"
+                        assert window.grab().save(str(captures / name))
+                # Local emergency controls stay visible as Computer's body scrolls.
+                window.go("computer")
+                computer = window.computer_tools
+                computer.scroll.verticalScrollBar().setValue(
+                    computer.scroll.verticalScrollBar().maximum()
+                )
+                app.processEvents()
+                for control in (
+                    computer.desktop_pause_button,
+                    computer.desktop_resume_button,
+                    computer.host_stop_button,
+                ):
+                    assert control.isVisible()
+                    assert window.rect().contains(_bounds(control, window))
+
+
+def self_test(preview_dir=None):
+    """Run native/frozen acceptance using disposable synthetic owner state only."""
+    import tempfile
+    from unittest.mock import patch
+
+    from PySide6.QtCore import Qt, QThreadPool
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QMainWindow, QScrollArea
 
     from .activity import Activity
     from .desktop import DesktopController
     from .desktop_control import paused
+    from .manager import make_app
     from .ui_theme import apply_theme
     from .workspace_window import Workspace
 
+    app = make_app()
     previous = {
         key: app.property(key)
         for key in ("udb_language", "motion", "udb_theme_preference")
     }
     app.setProperty("udb_language", "en")
     app.setProperty("motion", False)
-    ctl = DesktopController(home, monitor=False)
-    ctl.save_settings({"language": "en", "theme": "dark", "motion": False})
-    writer = Activity(ctl.agent.home)
-    writer.emit("call", "bridge_status", "workspace-preview")
-    writer.emit("result", "bridge_status", "workspace-preview", "PASS", 12)
-    win = None
-    try:
-        # Reading the host and startup status must not use the owner's profile.
-        # No connection, native host session, grant or startup entry is created.
-        with (
-            patch(
-                "udb.host_client.status",
-                return_value=dict(worker_ready=False, enabled=False, sessions=[]),
+    captures = Path(preview_dir) if preview_dir else None
+    if captures:
+        captures.mkdir(parents=True, exist_ok=True)
+    expected_scale = float(os.environ.get("UDB_GUI_EXPECTED_SCALE", "0"))
+    full_matrix = expected_scale in (0.0, 1.0)
+    with tempfile.TemporaryDirectory(prefix="udb-unified-gui-") as temp:
+        root = Path(temp).resolve()
+        source = root / "source"
+        source.mkdir()
+        (source / "hello.py").write_text("value = 1\n", encoding="utf-8")
+        controller = DesktopController(root / "bridge", monitor=False)
+        agent = controller.agent
+        controller.save_settings({"language": "en", "theme": "dark", "motion": False})
+        agent.register_local("demo", str(source), True)
+        request = agent.propose_write(
+            "demo", "gui-proof.py", 'print("<b>literal source</b>")\n', "NEW"
+        )
+        script = _seed_history(controller)
+        writer = Activity(agent.home)
+        writer.emit("call", "bridge_status", "synthetic-preview")
+        writer.emit("result", "bridge_status", "synthetic-preview", "PASS", 12)
+        host = dict(
+            worker_ready=True,
+            enabled=False,
+            emergency_hotkey_available=True,
+            sessions=[],
+            resources=dict(
+                cpu_percent=12,
+                ram_percent=38,
+                available_mib=8192,
+                admission_ready=True,
             ),
-            patch(
-                "udb.autostart.status",
-                return_value=dict(supported=False, enabled=False),
-            ),
-        ):
-            win = Workspace(ctl)
-            win.show()
-            app.processEvents()
-            assert win.isVisible() and win.quick_controls is None
-            for locale in ("en", "vi"):
-                win.navigate(4)
-                choice = win.locale_picker.findData(locale)
-                win.locale_picker.setCurrentIndex(choice)
-                win.locale_picker.activated.emit(choice)
-                QTest.qWait(20)
-                assert win.heading.text() == (
-                    "Settings" if locale == "en" else "Cài đặt"
-                )
-                assert ctl.settings()["language"] == locale
-                assert not win.startup.isEnabled() and not win.reconnect.isEnabled()
-                for appearance in ("light", "dark"):
-                    win.navigate(4)
-                    choice = win.appearance.findData(appearance)
-                    win.appearance.setCurrentIndex(choice)
-                    win.appearance.activated.emit(choice)
-                    assert ctl.settings()["theme"] == appearance
-                    assert app.property("udb_theme") == appearance
-                    for width, height in ((720, 500), (1140, 750)):
-                        win.resize(width, height)
-                        QTest.qWait(20)
-                        assert win.width() <= width and win.height() <= height, (
-                            "Workspace grew beyond the requested viewport"
-                        )
-                        for index, button in enumerate(win.nav):
-                            QTest.mouseClick(button, Qt.MouseButton.LeftButton)
-                            QTest.qWait(20)
-                            assert win.stack.currentIndex() == index
-                            assert button.isChecked() and button.accessibleName()
-                            for control in (button, win.quick, win.pause):
-                                assert control.isVisible()
-                                bounds = QRect(
-                                    control.mapTo(win, QPoint(0, 0)), control.size()
-                                )
-                                assert win.rect().contains(bounds), (
-                                    "Workspace control is outside the window",
-                                    locale,
-                                    appearance,
-                                    width,
-                                    index,
-                                    control.text(),
-                                )
-                            page = win.stack.currentWidget()
-                            for scroll in page.findChildren(QScrollArea) + [page]:
-                                if isinstance(scroll, QScrollArea):
-                                    assert (
-                                        scroll.horizontalScrollBar().maximum() == 0
-                                    ), (
-                                        "Workspace page overflows horizontally",
-                                        locale,
-                                        appearance,
-                                        width,
-                                        index,
-                                    )
-                            if captures:
-                                name = f"workspace-{index}-{locale}-{appearance}-{width}.png"
-                                assert win.grab().save(str(captures / name))
-
-            win.open_live()
-            app.processEvents()
-            assert win.live.timer.isActive()
-            assert win.live.timeline.topLevelItemCount() == 2
-            QTest.mouseClick(win.nav[0], Qt.MouseButton.LeftButton)
-            app.processEvents()
-            assert not win.live.timer.isActive()
-            win.pause.setFocus()
-            QTest.keyClick(win.pause, Qt.Key.Key_Space)
-            assert paused(ctl.agent) and win.pause.text() == "Tiếp tục"
-            QTest.keyClick(win.pause, Qt.Key.Key_Space)
-            assert not paused(ctl.agent)
-            assert not (ctl.agent.state / "computer-access.dpapi").exists()
-            assert not (home / "cloud-pairing.json").exists()
-            assert not ctl.children and ctl.host_service is None
-            assert win.close() and ctl.closed.is_set()
-            assert not win.timer.isActive() and not win.live.timer.isActive()
-    finally:
-        if win is not None:
-            win.close()
-            win.deleteLater()
-            app.processEvents()
-        ctl.close()
-        app.setProperty("udb_language", previous["udb_language"])
-        app.setProperty("motion", previous["motion"])
-        apply_theme(app, previous["udb_theme_preference"])
+        )
+        window = None
+        try:
+            with (
+                patch("udb.host_client.status", return_value=host),
+                patch(
+                    "udb.autostart.status",
+                    return_value=dict(supported=False, enabled=False),
+                ),
+            ):
+                window = Workspace(controller)
+                window.show()
+                app.processEvents()
+                if expected_scale:
+                    assert abs(window.devicePixelRatioF() - expected_scale) < 0.02, (
+                        "Qt did not apply the requested display scale",
+                        expected_scale,
+                        window.devicePixelRatioF(),
+                    )
+                _review_without_approving(window, source, request, captures)
+                projects = window.project_tools
+                projects.jobs.setCurrentItem(projects.jobs.topLevelItem(0))
+                projects.show_job()
+                assert projects.job_script.toPlainText() == script
+                assert "live <b>literal output</b>" in projects.job_output.toPlainText()
+                _visit_pages(app, window, captures, full_matrix=full_matrix)
+                for old_index, new_index in enumerate((5, 6, 7, 3, 2, 8)):
+                    window.open_advanced(old_index)
+                    app.processEvents()
+                    assert window.stack.currentIndex() == new_index
+                    managers = [
+                        item
+                        for item in app.topLevelWidgets()
+                        if isinstance(item, QMainWindow)
+                        and getattr(item, "controller", None) is controller
+                    ]
+                    assert managers == [window], "Advanced created a second manager"
+                window.open_live()
+                window.live.poll()
+                app.processEvents()
+                assert window.live.timer.isActive()
+                assert window.live.timeline.topLevelItemCount() == 2
+                window.go("overview")
+                assert not window.live.timer.isActive()
+                window.pause.setFocus()
+                QTest.keyClick(window.pause, Qt.Key.Key_Space)
+                assert paused(agent)
+                QTest.keyClick(window.pause, Qt.Key.Key_Space)
+                assert not paused(agent)
+                window.show_quick()
+                quick = window.quick_controls
+                quick.resize(440, 390)
+                QTest.qWait(30)
+                assert quick.height() <= 390
+                for control in (
+                    quick.pause_button,
+                    quick.resume_button,
+                    quick.handoff_button,
+                    quick.stop_button,
+                    quick.setup_button,
+                    quick.expand_button,
+                ):
+                    assert control.isVisible() and quick.rect().contains(
+                        _bounds(control, quick)
+                    )
+                assert not quick.pause_button.visibleRegion().isEmpty()
+                assert not quick.expand_button.visibleRegion().isEmpty()
+                scroll = quick.findChild(QScrollArea)
+                assert scroll is not None
+                scroll.ensureWidgetVisible(quick.live)
+                app.processEvents()
+                assert not quick.live.visibleRegion().isEmpty()
+                assert scroll.horizontalScrollBar().maximum() == 0
+                quick.pause_button.click()
+                assert paused(agent) and quick.resume_button.isEnabled()
+                quick.resume_button.click()
+                assert not paused(agent)
+                if captures:
+                    assert quick.grab().save(str(captures / "quick-small.png"))
+                if quick.install_tray():
+                    assert not window.close() and not window.isVisible()
+                    assert not controller.closed.is_set()
+                    assert not quick.close()
+                    quick.tray.hide()
+                    window._keep_in_tray = False
+                    app.setQuitOnLastWindowClosed(True)
+                quick.hide()
+                window.show_manager()
+                with agent.connect() as db:
+                    db.execute("UPDATE requests SET created=0")
+                window.go("approvals")
+                window.refresh()
+                current = window.project_tools
+                assert not current.approval_review.isEnabled()
+                assert current.requests.topLevelItemCount() == 0
+                assert not (source / "gui-proof.py").exists()
+                assert not (agent.state / "computer-access.dpapi").exists()
+                assert not (agent.home / "cloud-pairing.json").exists()
+                assert not controller.children and controller.host_service is None
+                assert window.close() and controller.closed.is_set()
+                assert not window.timer.isActive() and not window.live.timer.isActive()
+                assert QThreadPool.globalInstance().waitForDone(2000)
+        finally:
+            if window is not None:
+                window._keep_in_tray = False
+                window.close()
+                window.deleteLater()
+                app.processEvents()
+            controller.close()
+            app.setProperty("udb_language", previous["udb_language"])
+            app.setProperty("motion", previous["motion"])
+            apply_theme(app, previous["udb_theme_preference"])

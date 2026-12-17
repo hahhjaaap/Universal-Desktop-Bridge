@@ -23,6 +23,8 @@ def quick(tmp_path, monkeypatch):
     from udb.manager import MainWindow, make_app
 
     app = make_app()
+    before = app.property("udb_language")
+    app.setProperty("udb_language", "vi")
     app.setProperty("motion", False)
     host = dict(
         worker_ready=True,
@@ -37,7 +39,7 @@ def quick(tmp_path, monkeypatch):
     win = MainWindow(tmp_path, DesktopController(Path(tmp_path), monitor=False))
     win.timer.stop()
     win.show()
-    win.open_quick_controls()
+    win.show_quick()
     app.processEvents()
     yield win, win.quick_controls, host
     win._keep_in_tray = False
@@ -46,6 +48,7 @@ def quick(tmp_path, monkeypatch):
     QThreadPool.globalInstance().waitForDone(2000)
     app.processEvents()
     app.setQuitOnLastWindowClosed(True)
+    app.setProperty("udb_language", before)
 
 
 def test_quick_pause_is_local_and_remains_available_during_other_work(quick):
@@ -184,7 +187,9 @@ def test_pause_write_failure_is_visible_and_does_not_claim_paused(quick, monkeyp
     monkeypatch.setattr("udb.desktop_control.pause_local", fail)
     monkeypatch.setattr(QMessageBox, "warning", lambda *args: warnings.append(args[2]))
     panel.pause_button.click()
-    assert warnings == ["Cannot persist local pause"]
+    assert not warnings
+    assert win.notice.isVisible()
+    assert "tạm dừng" in win.notice.text()
     assert not panel.resume_button.isEnabled() and not paused(win.agent)
 
 

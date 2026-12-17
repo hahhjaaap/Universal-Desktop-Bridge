@@ -37,7 +37,10 @@ def test_unchanged_job_inventory_skips_finished_job_io(
     tmp_path, status, expected_calls
 ):
     pytest.importorskip("PySide6")
-    from udb.manager_refresh import ManagerRefreshMixin
+    from udb.manager import make_app
+    from udb.workspace_projects import ProjectPages
+
+    make_app()
 
     path = tmp_path / "jobs.sqlite3"
     info = '{"project":"fixture"}'
@@ -56,7 +59,7 @@ def test_unchanged_job_inventory_skips_finished_job_io(
             return closing(db)
 
     jobs = Mock()
-    jobs.selectedItems.return_value = [SimpleNamespace(data=lambda *_args: "job-1")]
+    jobs.currentItem.return_value = SimpleNamespace(data=lambda *_args: "job-1")
     screen = SimpleNamespace(
         agent=Agent(),
         last_job_signature=(("job-1", status, info),),
@@ -65,13 +68,14 @@ def test_unchanged_job_inventory_skips_finished_job_io(
         job_tabs=Mock(),
         jobs_empty=Mock(),
         job_search=SimpleNamespace(text=lambda: ""),
-        job_group_filter=SimpleNamespace(currentText=lambda: "Tất cả"),
+        job_group_filter=SimpleNamespace(currentData=lambda: "Tất cả"),
+        jobs_notice=Mock(),
         job_filter_feedback=Mock(),
         activity_timeline=SimpleNamespace(topLevelItemCount=lambda: 0),
         job_output=Mock(),
         job_script=Mock(),
         show_job=Mock(),
     )
-    ManagerRefreshMixin._refresh_jobs(screen)
+    ProjectPages._refresh_jobs(screen)
     assert screen.show_job.call_count == expected_calls
     jobs.clear.assert_not_called()

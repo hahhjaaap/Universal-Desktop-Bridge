@@ -1,4 +1,4 @@
-"""Lifecycle shared by the Orbit workspace and its advanced project window."""
+"""The Orbit window's local controller, preferences and shutdown lifecycle."""
 
 import os
 
@@ -7,6 +7,7 @@ from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import QApplication, QMainWindow, QMessageBox
 
 from . import desktop_control, host_client, setup_gui
+from .bridge_style import strings as tr
 from .manager_widgets import Worker
 from .ui_theme import apply_theme, current_theme, normalize_preference
 
@@ -16,8 +17,6 @@ class DesktopWindow(QMainWindow):
         super().__init__()
         self.controller = controller
         self.agent = controller.agent
-        self.workspace = None
-        self.advanced = None
         self.quick_controls = None
         self.worker = None
         self._closing = False
@@ -43,10 +42,7 @@ class DesktopWindow(QMainWindow):
             QTimer.singleShot(0, self.translate)
         else:
             app.setProperty("motion", value)
-        owner = self.workspace or self
-        owner.sync_preference(key, value)
-        if owner.advanced:
-            owner.advanced.sync_preference(key, value)
+        self.sync_preference(key, value)
 
     def sync_preference(self, key, value):
         # Preferences are applied once. Mirroring a choice must not write it back.
@@ -68,6 +64,7 @@ class DesktopWindow(QMainWindow):
                 activated=lambda index=i: self.navigate(index),
             )
         QShortcut(QKeySequence("Ctrl+Shift+L"), self, activated=self.open_live)
+        QShortcut(QKeySequence("Ctrl+Shift+F"), self, activated=self.focus_job_search)
 
     @property
     def busy(self):
@@ -78,11 +75,9 @@ class DesktopWindow(QMainWindow):
         self.controller.busy = value
 
     def run_background(self, fn, done=None):
-        # The two views control one process owner. Serialize local actions
-        # across windows even when the other window still shows an old state.
+        # All pages use one process owner and serialize their local actions.
         if self.busy or self._closing:
             return
-        owner = self.workspace or self
         self.worker = Worker(fn)
         self.busy = True
 
@@ -90,12 +85,12 @@ class DesktopWindow(QMainWindow):
             self.worker = None
             self.busy = False
             self.refresh()
-            if self is not owner:
-                owner.refresh()
             if done:
                 done(result)
             if error is not None:
                 self.operation_error(error)
+            if getattr(self, "_translation_pending", False):
+                self.translate()
 
         try:
             self.worker.start(finish, lambda message: finish(None, message))
@@ -105,7 +100,7 @@ class DesktopWindow(QMainWindow):
         self.operation_started()
 
     def operation_error(self, message):
-        QMessageBox.warning(self, "Không thực hiện được", message)
+        QMessageBox.warning(self, tr("Action failed", "Không thực hiện được"), message)
 
     def browser_presentation_local(self, visible):
         self.run_background(
@@ -127,8 +122,6 @@ class DesktopWindow(QMainWindow):
     def cloud_pair(self):
         if self.busy:
             return
-        if self.workspace:
-            return self.workspace.cloud_pair()
         dialog = setup_gui.SetupDialog(self.agent, self.controller, self)
         dialog.exec()
         language = "vi" if dialog.language.currentIndex() else "en"
@@ -140,8 +133,6 @@ class DesktopWindow(QMainWindow):
         pass
 
     def show_quick(self):
-        if self.workspace:
-            return self.workspace.show_quick()
         if not self.quick_controls:
             from .manager_quick import QuickControls
 
@@ -165,12 +156,6 @@ class DesktopWindow(QMainWindow):
         self._update_window_chrome()
 
     def closeEvent(self, event):
-        if self.workspace:
-            self.timer.stop()
-            self.hide()
-            self.workspace.refresh()
-            event.ignore()
-            return
         if getattr(self, "_keep_in_tray", False) and not getattr(
             self, "_quit_requested", False
         ):
@@ -183,9 +168,6 @@ class DesktopWindow(QMainWindow):
         if not self._closing:
             self._closing = True
             self.timer.stop()
-            if self.advanced:
-                self.advanced.timer.stop()
-                self.advanced.hide()
             try:
                 self.controller.close()
             except Exception as exc:
@@ -201,4 +183,6 @@ class DesktopWindow(QMainWindow):
         event.accept()
 
     def close_error(self, exc):
-        QMessageBox.warning(self, "Chưa thể đóng UDB", str(exc))
+        QMessageBox.warning(
+            self, tr("Could not close UDB", "Chưa thể đóng UDB"), str(exc)
+        )

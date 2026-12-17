@@ -49,6 +49,7 @@ _PATHS = {
     "key": "M15 12a5.5 5.5 0 1 0-3-3L3 18v3h4v-3h3v-2Z M16 7h.5",
     "clock": "M22 12A10 10 0 1 1 2 12a10 10 0 1 1 20 0 M12 6v6l4 2",
     "folder": "M2 7q0-2 2-2h5l3 3h8q2 0 2 2v8q0 2-2 2H4q-2 0-2-2Z",
+    "file": "M5 2h9l5 5v15H5Z M14 2v6h5 M8 12h8m-8 4h8",
     "sun": "M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0 M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1",
     "moon": "M21 14A10 10 0 0 1 10 3a9 9 0 1 0 11 11Z",
     "refresh": "M20 10a8 8 0 0 0-14-4L3 9m0-5v5h5 M4 14a8 8 0 0 0 14 4l3-3m0 5v-5h-5",
@@ -95,8 +96,18 @@ def line(*widgets, gap=10):
     return layout
 
 
+class _WrappedLabel(QLabel):
+    """Let prose reflow instead of imposing its longest word as a page width."""
+
+    def minimumSizeHint(self):
+        hint = super().minimumSizeHint()
+        if self.wordWrap():
+            hint.setWidth(0)
+        return hint
+
+
 def text(value="", role="Body", wrap=False):
-    label = QLabel(value)
+    label = _WrappedLabel(value) if wrap else QLabel(value)
     label.setTextFormat(Qt.TextFormat.PlainText)
     label.setObjectName(role)
     label.setWordWrap(wrap)
@@ -286,7 +297,7 @@ def language(settings):
 
 
 def strings(en, vn):
-    # Legacy windows use Vietnamese until the entry point loads a saved language.
+    # Tests and embedded callers default to Vietnamese until settings are loaded.
     return en if QApplication.instance().property("udb_language") == "en" else vn
 
 
@@ -321,6 +332,15 @@ class Switch(QCheckBox):
         self.animation.valueChanged.connect(self.move_thumb)
         self.toggled.connect(self.slide)
         self.clicked.connect(slot)
+
+    def setChecked(self, checked):
+        super().setChecked(checked)
+        # A fresh status read may block Qt signals. Mirror the value visually
+        # as well, without emitting clicked or persisting the setting again.
+        if hasattr(self, "animation"):
+            self.animation.stop()
+        self.position = float(bool(checked))
+        self.update()
 
     def hitButton(self, pos):
         return self.rect().contains(pos)

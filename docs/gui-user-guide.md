@@ -1,6 +1,7 @@
 # Orbit Desktop — local Windows GUI
 
-> **0.17 candidate source.** Check your installed build with `udb version --json`.
+> **Unreleased unified workspace update after v0.17.0.** Check the installed
+> version and revision with `udb version --json`; this page describes the new source.
 > The published Windows baseline and source version are listed in
 > [current-version.md](current-version.md).
 
@@ -8,8 +9,9 @@
 
 Open UDB from Windows Start, double-click the packaged EXE, or run `udb gui`.
 Orbit Desktop is the default full window. Quick Controls are available from
-the workspace and system tray when supported. The advanced six-page manager
-is still available through Advanced tools.
+the workspace and system tray when supported. Projects, approvals, jobs and
+computer controls are pages in the same window. There is no separate Advanced
+manager or second connection owner.
 
 If a windowless manager is already running, UDB asks whether to open the
 full window or keep the existing session. Confirm a handoff only after
@@ -26,10 +28,17 @@ existing manager in control. Independently started Cloud Agents are not stopped.
 | Devices | Thiết bị | Connect, resume ChatGPT setup, verify the pairing |
 | Permissions | Quyền truy cập | Inspect local grants, approve or revoke as owner |
 | Settings | Cài đặt | Language, appearance, motion, startup and reconnect |
+| Projects | Dự án | Registered folders, source access, autonomy and Common Room |
+| Approvals | Phê duyệt | Review exact proposed changes before local approval |
+| Jobs | Công việc | Job search, status, output, approved scripts and owned-session stop |
+| Computer | Máy tính | Private browser handoff, sessions and resource state |
 
-Ctrl+1 through Ctrl+5 select these pages. Ctrl+Shift+L opens UDB Live.
-The separate managed Start Menu Live shortcut uses Ctrl+Alt+U.
-The advanced manager retains its own page shortcuts and project controls.
+Ctrl+1 through Ctrl+9 select the pages in this table. Ctrl+Shift+L opens UDB
+Live; Ctrl+Shift+F opens job search. The separate managed Start Menu Live
+shortcut uses Ctrl+Alt+U. On short screens, the sidebar scrolls and keeps
+Settings accessible. Changing language preserves the selected project, request,
+job, search/filter and job tab. A language rebuild waits for an active local
+operation to finish so its callbacks retain their controls.
 
 ## Setup and status
 
@@ -55,9 +64,14 @@ can be converted explicitly. Reconnect is a separate saved preference.
 Disconnect disables automatic reconnect. Opening the interface, switching
 theme or enabling startup does not grant permissions.
 
-The layout adapts to smaller windows; test the actual Windows display
-scaling, keyboard and high-contrast settings before claiming accessibility
-conformance.
+Content retains its natural height and scrolls instead of compressing labels.
+Toolbars stack when their labels need more room. A shared window header keeps
+Windows-access scope and desktop pause visible on every page. The Computer
+page also keeps its pause/resume/stop buttons outside the scrolling body.
+Source and frozen acceptance checks launch separate Qt processes at 100%,
+125%, 150% and 175% scale and verify actual device-pixel ratios. These checks
+cover compact layouts, both languages/themes, and exact-change review; they
+do not establish accessibility conformance or every user's desktop setup.
 
 ## Local permissions and safety
 
@@ -79,16 +93,22 @@ Unknown local status is not a verified green result.
 UDB Live is metadata-only. A returned RUNNING call means a background handoff,
 not verified job completion. Use the specific job/status tool for its state.
 Sanitized exports can still reveal activity patterns; inspect before sharing.
-Use the browser login handoff controls in Quick Controls or advanced tools
+Use the browser login handoff controls in Quick Controls or the Computer page
 to log into UDB's owned browser yourself and return it to AI control. Refresh
 session/tab observations after handoff. Do not confuse this with OAuth for
 the MCP connection.
 
-## Advanced tools
+## Project tools in the workspace
 
-The retained manager provides Projects, AI Permissions, Progress, Protection,
-Connection and Computer pages. Use them for registered projects, pending
-operation-specific approvals, job details, and the Common Room integration.
+Use Projects for registration, revocation, scoped autonomy, source browsing and
+Common Room; Approvals for pending operation-specific changes; and Jobs for
+logs, scripts, search and sanitized activity exports. Project protection and
+media autonomy are in Permissions. Devices includes the public Cloudflare
+check, safe diagnostic-command copy, invitation pairing and ChatGPT settings.
+
+These pages share the same language, theme, controller and action guard.
+A read failure clears stale actionable status. Local Windows-access grants
+remain distinct from project protection and background browser permission.
 Project approval payloads and untrusted document text are not authorization.
 Common Room uses an existing authorized project database; it does not
 automatically run project code or authenticate chat identities.

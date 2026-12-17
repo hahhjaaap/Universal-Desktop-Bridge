@@ -55,6 +55,7 @@ def test_responsive_navigation_and_saved_language(screen):
         ]:
             if isinstance(scroll, QScrollArea):
                 assert scroll.horizontalScrollBar().maximum() == 0
+    win.go("settings")
     win.appearance.activated.emit(win.appearance.findData("light"))
     win.locale_picker.activated.emit(win.locale_picker.findData("vi"))
     QApplication.processEvents()
@@ -175,7 +176,7 @@ def test_layout_stays_within_viewport_at_navigation_breakpoints(
     QApplication.processEvents()
     for width in (710, 900, 980, 1024, 1170):
         win.resize(width, 650)
-        for index in range(5):
+        for index in range(win.stack.count()):
             win.navigate(index)
             QApplication.processEvents()
             assert win.width() == width
@@ -252,35 +253,52 @@ def test_settings_can_convert_verified_background_startup(screen, monkeypatch):
     assert not win.startup.isEnabled()
 
 
-def test_advanced_and_workspace_share_preferences_and_one_operation(
+def test_advanced_routes_share_one_window_preferences_and_operation(
     screen, monkeypatch
 ):
     import threading
 
-    screen.open_advanced(4)
-    panel = screen.advanced
-    assert panel.controller is screen.controller
+    from PySide6.QtWidgets import QMainWindow
+
+    controller = screen.controller
+    for old_index, new_index in enumerate((5, 6, 7, 3, 2, 8)):
+        screen.open_advanced(old_index)
+        assert screen.stack.currentIndex() == new_index
+    managers = [
+        widget
+        for widget in QApplication.topLevelWidgets()
+        if isinstance(widget, QMainWindow)
+        and getattr(widget, "controller", None) is controller
+    ]
+    assert managers == [screen]
+    assert screen.project_tools.controller is controller
+    assert screen.computer_tools.controller is controller
     writes = []
-    save = screen.controller.save_settings
+    save = controller.save_settings
 
     def record(prefs):
         writes.append(prefs)
         save(prefs)
 
-    monkeypatch.setattr(screen.controller, "save_settings", record)
-    panel.theme_picker.setCurrentIndex(panel.theme_picker.findData("light"))
-    assert screen.appearance.currentData() == "light"
+    monkeypatch.setattr(controller, "save_settings", record)
+    screen.go("settings")
+    choice = screen.appearance.findData("light")
+    screen.appearance.setCurrentIndex(choice)
+    screen.appearance.activated.emit(choice)
     screen.preference("motion", True)
-    assert not panel.reduce_motion.isChecked()
+    assert screen.appearance.currentData() == "light"
+    assert screen.motion.isChecked()
     assert len(writes) == 2
     release = threading.Event()
     results = []
     try:
-        panel.run_background(lambda: release.wait(5), results.append)
-        assert screen.busy and panel.busy
+        screen.run_background(lambda: release.wait(5), results.append)
+        assert screen.busy
         screen.run_background(lambda: results.append("duplicate"))
         screen.pause_desktop_local(True)
         assert desktop_control.paused(screen.agent)
+        screen.go("projects")
+        assert screen.busy and not controller.closed.is_set()
     finally:
         release.set()
     until = time.monotonic() + 5
@@ -288,9 +306,7 @@ def test_advanced_and_workspace_share_preferences_and_one_operation(
         QApplication.processEvents()
         time.sleep(0.01)
     assert results == [True]
-    assert panel.configure_button.isEnabled() and not panel.busy
-    panel.close()
-    assert not screen.controller.closed.is_set()
+    assert not screen.busy and not controller.closed.is_set()
 
 
 def test_overview_pending_count_matches_review_after_expiry(screen):

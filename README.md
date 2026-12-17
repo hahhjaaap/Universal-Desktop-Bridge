@@ -13,8 +13,8 @@ or an unrestricted remote administrator.
 [Documentation](docs/README.md) · [Security](SECURITY.md)
 
 > **Release status:** Source on main is **0.17.0**, including Orbit Desktop.
-> The published Windows baseline at this documentation review (2026-12-13)
-> is **v0.16.0**. Source features do not automatically update an installed EXE,
+> The published Windows baseline is **v0.17.0** (2026-12-14).
+> The unified workspace update described below is unreleased. Source features do not automatically update an installed EXE,
 > a Cloudflare Worker or a ChatGPT connection. See the
 > [version and acceptance matrix](docs/current-version.md).
 
@@ -42,9 +42,9 @@ real-time remote control. Background sessions do not consume the physical
 mouse for supported owned-browser/workspace operations; arbitrary Windows
 applications may still require the foreground desktop.
 
-## Orbit Desktop — 0.17 source
+## Orbit Desktop — unified workspace
 
-The redesigned full window is the default GUI in the candidate.
+All everyday and project tools share one native Qt window in the next source update.
 
 | Page | Purpose |
 | --- | --- |
@@ -54,7 +54,13 @@ The redesigned full window is the default GUI in the candidate.
 | Permissions | Inspect and locally approve/revoke Windows access |
 | Settings | English/Vietnamese, system/light/dark appearance, motion, startup and reconnect |
 
-Quick Controls and the advanced project manager remain available. New packaged
+| Projects | Registered project access, source browsing and Common Room |
+| Approvals | Inspect exact proposed changes before deciding locally |
+| Jobs | Search job metadata, inspect logs/scripts and stop owned Sandbox sessions |
+| Computer | Private browser handoff, background sessions and resources |
+
+The former Advanced window has been removed. Its functions are pages in Orbit;
+Quick Controls remain an optional compact companion. New packaged
 profiles default to opening the full window at Windows sign-in with a
 disclosed opt-out. Existing choices and custom startup entries are preserved.
 See the [GUI guide](docs/gui-user-guide.md).

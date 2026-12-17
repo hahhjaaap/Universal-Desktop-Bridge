@@ -1,23 +1,20 @@
 # Compact local controls
 
-> **0.17 candidate source.** Orbit Desktop opens by default. Quick Controls are optional; installed builds and deployed relays must be verified separately. See [version/status](current-version.md).
+> **Unreleased unified workspace update after v0.17.0.** Orbit Desktop opens by default. Quick Controls are optional; installed builds and deployed relays must be verified separately. See [version/status](current-version.md).
 
 Launch with `udb gui`. The full workspace opens and registers a UDB tray icon
 when Windows provides a system tray. Open Quick Controls from the workspace or
 tray; the tray menu also offers pause, background-session closure and **Thoát UDB**.
 
-Use **Mở UDB đầy đủ** to return to Orbit Desktop for local permissions,
-configuration and advanced project tools. Closing the compact panel without
+Use **Mở UDB** to return to Orbit Desktop for local permissions,
+configuration and project tools. Closing the compact panel without
 a system tray returns to the full window.
 
-**Retained advanced manager (historical navigation):** The six-page manager
-has a collapsible **200 px → 72 px** left sidebar with stable accessible route
-names and tooltips. Under **Kết nối → Giao diện ứng dụng**, choose
-**Theo hệ thống Windows**, **Sáng**, or **Tối**. The choice is a local
-appearance preference; no owner permissions or Cloudflare pairing credentials are changed.
-The Windows system color scheme is checked at startup and when Qt reports
-a color-scheme change; unsupported platforms retain startup detection. See the
-[Desktop GUI guide](gui-user-guide.md) for details.
+The panel and workspace use the same language and appearance. Choose English
+or Vietnamese and System, Light or Dark in Settings. All project tools now
+live inside Orbit; opening them never creates another full manager window.
+The Windows color scheme is checked at startup and when Qt reports a change.
+See the [Desktop GUI guide](gui-user-guide.md).
 
 ## What each action does
 
@@ -31,7 +28,7 @@ a color-scheme change; unsupported platforms retain startup detection. See the
 
 Browser work and other background jobs may continue during Windows input pause.
 Closing background sessions does not imply every terminal/Sandbox job was stopped.
-The full manager retains their existing controls.
+Jobs retains the controls for owned Sandbox sessions.
 
 Closing windows in tray mode hides them. The compact panel explains this behavior
 and how to exit. A failed or busy exit keeps the tray and controls reachable.
@@ -65,7 +62,8 @@ Qt tests use disposable owner state and cover pause failures, busy/failed exit,
 tray fallback, concurrent activity, slow/failed log reads and literal metadata.
 The GUI self-test exercises full pages and compact controls without granting
 computer access. Windows CI also runs that self-test from the frozen executable
-and uploads preview images. Tray registration is checked when the test desktop
+at 100%, 125%, 150% and 175% scale, including a 440 × 390 logical-pixel compact
+panel, and uploads preview images. Tray registration is checked when the test desktop
 provides a tray; manual review is still needed for the user's Explorer layout,
 notification-area overflow and display scaling.
 

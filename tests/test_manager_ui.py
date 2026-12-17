@@ -17,6 +17,8 @@ def manager(tmp_path, monkeypatch):
     from udb.manager import MainWindow, make_app
 
     app = make_app()
+    before = app.property("udb_language")
+    app.setProperty("udb_language", "vi")
     app.setProperty("motion", False)
     host = dict(
         worker_ready=True,
@@ -31,26 +33,30 @@ def manager(tmp_path, monkeypatch):
     controller = DesktopController(tmp_path, monitor=False)
     window = MainWindow(tmp_path, controller)
     window.timer.stop()
+    window.project_tools.refresh()
+    window.go("computer")
     window.resize(960, 680)
     window.show()
     app.processEvents()
     yield window, host
     window.close()
+    window.deleteLater()
     app.processEvents()
+    app.setProperty("udb_language", before)
 
 
 def test_emergency_controls_remain_visible_when_body_is_scrolled(manager):
-    from PySide6.QtWidgets import QApplication, QScrollArea
+    from PySide6.QtWidgets import QApplication
 
     window, _ = manager
-    assert window.stack.currentIndex() == 5
-    scroll = window.stack.currentWidget().findChild(QScrollArea)
+    assert window.stack.currentIndex() == 8
+    scroll = window.computer_tools.scroll
     scroll.verticalScrollBar().setValue(scroll.verticalScrollBar().maximum())
     QApplication.processEvents()
     for button in (
-        window.desktop_pause_button,
-        window.desktop_resume_button,
-        window.host_stop_button,
+        window.computer_tools.desktop_pause_button,
+        window.computer_tools.desktop_resume_button,
+        window.computer_tools.host_stop_button,
     ):
         assert button.isVisible()
         assert window.rect().contains(button.mapTo(window, button.rect().center()))
@@ -61,18 +67,24 @@ def test_pause_and_resume_update_local_state_without_granting_access(manager):
     from PySide6.QtTest import QTest
 
     window, _ = manager
-    assert not window.desktop_resume_button.isEnabled()
-    QTest.mouseClick(window.desktop_pause_button, Qt.MouseButton.LeftButton)
-    assert paused(window.agent) and window.desktop_resume_button.isEnabled()
-    assert "tạm dừng" in window.desktop_state_title.text()
-    QTest.mouseClick(window.desktop_resume_button, Qt.MouseButton.LeftButton)
+    assert not window.computer_tools.desktop_resume_button.isEnabled()
+    QTest.mouseClick(
+        window.computer_tools.desktop_pause_button, Qt.MouseButton.LeftButton
+    )
+    assert (
+        paused(window.agent) and window.computer_tools.desktop_resume_button.isEnabled()
+    )
+    assert "tạm dừng" in window.computer_tools.desktop_state_title.text()
+    QTest.mouseClick(
+        window.computer_tools.desktop_resume_button, Qt.MouseButton.LeftButton
+    )
     assert not paused(window.agent)
     assert not (window.agent.state / "computer-access.dpapi").exists()
 
 
 def test_browser_handoff_controls_reflect_real_session_state(manager):
     window, host = manager
-    assert not window.browser_background_button.isEnabled()
+    assert not window.computer_tools.browser_background_button.isEnabled()
     host["sessions"] = [
         dict(
             session_id="a" * 32,
@@ -82,37 +94,36 @@ def test_browser_handoff_controls_reflect_real_session_state(manager):
             presentation="visible",
         )
     ]
-    window._refresh_host()
-    assert window.browser_background_button.isEnabled()
-    assert not window.browser_login_button.isEnabled()
-    assert "Bạn điều khiển" in window.desktop_state_pill.text()
-    row = window.host_sessions.topLevelItem(0)
-    assert row.text(0) == "Browser riêng" and row.text(1) == "Bạn điều khiển"
+    window.computer_tools.refresh()
+    assert window.computer_tools.browser_background_button.isEnabled()
+    assert not window.computer_tools.browser_login_button.isEnabled()
+    assert "Bạn điều khiển" in window.computer_tools.desktop_state_pill.text()
+    row = window.computer_tools.host_sessions.topLevelItem(0)
+    assert row.text(0) == "Trình duyệt riêng" and row.text(1) == "Bạn điều khiển"
     assert "a" * 32 not in " ".join(row.text(i) for i in range(3))
 
 
 def test_unknown_worker_does_not_claim_ai_is_ready(manager):
     window, host = manager
     host["worker_ready"] = False
-    window._refresh_host()
-    assert "Chưa sẵn sàng" in window.desktop_state_pill.text()
-    assert not window.browser_start_button.isEnabled()
-    assert window.desktop_pause_button.isEnabled()
+    window.computer_tools.refresh()
+    assert "Chưa sẵn sàng" in window.computer_tools.desktop_state_pill.text()
+    assert not window.computer_tools.browser_start_button.isEnabled()
+    assert window.computer_tools.desktop_pause_button.isEnabled()
 
 
 def test_unavailable_hotkey_has_a_visible_button_fallback(manager):
     window, host = manager
-    assert "Backspace" in window.desktop_hotkey_hint.text()
+    assert "Backspace" in window.computer_tools.desktop_hotkey_hint.text()
     host["emergency_hotkey_available"] = False
-    window._refresh_host()
-    assert "chưa sẵn sàng" in window.desktop_hotkey_hint.text()
-    assert "Backspace" not in window.desktop_hotkey_hint.text()
-    assert window.desktop_pause_button.isEnabled()
+    window.computer_tools.refresh()
+    assert "chưa sẵn sàng" in window.computer_tools.desktop_hotkey_hint.text()
+    assert "Backspace" not in window.computer_tools.desktop_hotkey_hint.text()
+    assert window.computer_tools.desktop_pause_button.isEnabled()
 
 
 def test_cards_stack_on_compact_window_without_horizontal_clipping(manager):
     from PySide6.QtTest import QTest
-    from PySide6.QtWidgets import QScrollArea
 
     window, host = manager
     host["sessions"] = [
@@ -124,24 +135,26 @@ def test_cards_stack_on_compact_window_without_horizontal_clipping(manager):
             presentation="background",
         )
     ]
-    window._refresh_host()
+    window.computer_tools.refresh()
     window.resize(1220, 820)
     QTest.qWait(50)
-    browser_card = window.browser_start_button.parentWidget()
-    sessions_card = window.host_sessions.parentWidget()
+    browser_card = window.computer_tools.browser_card
+    sessions_card = window.computer_tools.sessions_card
     assert sessions_card.x() > browser_card.x()
-    window.resize(960, 680)
+    window.resize(720, 500)
     QTest.qWait(50)
-    assert window.width() == 960
+    assert window.width() == 720
     assert sessions_card.y() > browser_card.y()
-    scroll = window.stack.currentWidget().findChild(QScrollArea)
-    scroll.ensureWidgetVisible(window.host_sessions)
+    scroll = window.computer_tools.scroll
+    scroll.ensureWidgetVisible(window.computer_tools.host_sessions)
     QTest.qWait(50)
     viewport = scroll.viewport()
     assert viewport.rect().contains(
-        window.host_sessions.mapTo(viewport, window.host_sessions.rect().center())
+        window.computer_tools.host_sessions.mapTo(
+            viewport, window.computer_tools.host_sessions.rect().center()
+        )
     )
-    assert window.host_sessions.width() <= viewport.width()
+    assert window.computer_tools.host_sessions.width() <= viewport.width()
 
 
 def test_project_grant_labels_update_without_changing_project_records(manager):
@@ -149,16 +162,16 @@ def test_project_grant_labels_update_without_changing_project_records(manager):
     root = window.agent.home / "projects" / "demo"
     root.mkdir(parents=True)
     window.agent.register_local("demo", str(root), True)
-    window._refresh_projects()
-    assert window.projects.currentItem().text(1) == "Ghi có giới hạn"
+    window.project_tools._refresh_projects()
+    assert window.project_tools.projects.currentItem().text(1) == "Ghi có giới hạn"
     window.agent.set_source_autonomy_local("demo", True)
-    window._refresh_projects()
-    assert window.projects.currentItem().text(1) == "AI tự sửa"
-    assert window.source_auto.isChecked()
+    window.project_tools._refresh_projects()
+    assert window.project_tools.projects.currentItem().text(1) == "AI tự sửa"
+    assert window.project_tools.source_auto.isChecked()
     window.agent.set_source_autonomy_local("demo", False)
-    window._refresh_projects()
-    assert window.projects.currentItem().text(1) == "Ghi có giới hạn"
-    assert not window.source_auto.isChecked()
+    window.project_tools._refresh_projects()
+    assert window.project_tools.projects.currentItem().text(1) == "Ghi có giới hạn"
+    assert not window.project_tools.source_auto.isChecked()
 
 
 def test_replacing_a_protected_root_updates_the_list_with_the_same_row_count(manager):
@@ -167,13 +180,13 @@ def test_replacing_a_protected_root_updates_the_list_with_the_same_row_count(man
     first.mkdir()
     second.mkdir()
     window.agent.protect_local(str(first))
-    window._refresh_jobs()
-    assert window.protected.topLevelItem(0).text(0) == str(first)
+    window.project_tools._refresh_security()
+    assert window.project_tools.protected.topLevelItem(0).text(0) == str(first)
     with window.agent.connect() as db:
         db.execute("DELETE FROM protected")
     window.agent.protect_local(str(second))
-    window._refresh_jobs()
-    assert window.protected.topLevelItem(0).text(0) == str(second)
+    window.project_tools._refresh_security()
+    assert window.project_tools.protected.topLevelItem(0).text(0) == str(second)
 
 
 def test_project_refresh_failure_does_not_block_desktop_pause_state(
@@ -186,12 +199,14 @@ def test_project_refresh_failure_does_not_block_desktop_pause_state(
     def unavailable():
         raise OSError("Synthetic unavailable project")
 
-    monkeypatch.setattr(window, "_refresh_projects", unavailable)
+    window.go("projects")
+    monkeypatch.setattr(window.agent, "projects", unavailable)
     pause_local(window.agent, True)
     window.refresh()
-    assert "Đã tạm dừng" in window.desktop_state_pill.text()
-    assert window.desktop_resume_button.isEnabled()
-    assert "Synthetic unavailable project" in window.footer_status.text()
+    assert "Đã tạm dừng" in window.computer_tools.desktop_state_pill.text()
+    assert window.computer_tools.desktop_resume_button.isEnabled()
+    assert window.project_tools.project_notice.text()
+    assert not window.project_tools.source_auto.isEnabled()
 
 
 def test_pending_payload_updates_preserve_the_selected_request(manager):
@@ -208,8 +223,8 @@ def test_pending_payload_updates_preserve_the_selected_request(manager):
             "INSERT INTO requests VALUES (?,?,?,?,?,?,?)",
             (first, "write", json.dumps(payload), "", time.time(), "pending", "{}"),
         )
-    window._refresh_requests()
-    assert window.pending_title.text() == "first.py"
+    window.project_tools._refresh_requests()
+    assert window.project_tools.pending_title.text() == "first.py"
     payload["path"] = "changed.py"
     with window.agent.connect() as db:
         db.execute(
@@ -227,9 +242,12 @@ def test_pending_payload_updates_preserve_the_selected_request(manager):
                 "{}",
             ),
         )
-    window._refresh_requests()
-    assert window.requests.currentItem().data(0, Qt.ItemDataRole.UserRole) == first
-    assert window.pending_title.text() == "changed.py"
+    window.project_tools._refresh_requests()
+    assert (
+        window.project_tools.requests.currentItem().data(0, Qt.ItemDataRole.UserRole)
+        == first
+    )
+    assert window.project_tools.pending_title.text() == "changed.py"
 
 
 def test_closing_session_is_visible_and_does_not_offer_new_browser_actions(manager):
@@ -244,11 +262,11 @@ def test_closing_session_is_visible_and_does_not_offer_new_browser_actions(manag
             closing=True,
         )
     ]
-    window._refresh_host()
-    assert "Đang đóng" in window.desktop_state_pill.text()
-    assert window.host_sessions.topLevelItem(0).text(1) == "Đang đóng"
-    assert not window.browser_login_button.isEnabled()
-    assert not window.browser_background_button.isEnabled()
+    window.computer_tools.refresh()
+    assert "Đang đóng" in window.computer_tools.desktop_state_pill.text()
+    assert window.computer_tools.host_sessions.topLevelItem(0).text(1) == "Đang đóng"
+    assert not window.computer_tools.browser_login_button.isEnabled()
+    assert not window.computer_tools.browser_background_button.isEnabled()
 
 
 def test_return_button_observes_resource_admission_like_the_host_service(manager):
@@ -263,8 +281,8 @@ def test_return_button_observes_resource_admission_like_the_host_service(manager
         )
     ]
     host["resources"]["admission_ready"] = False
-    window._refresh_host()
-    assert not window.browser_background_button.isEnabled()
+    window.computer_tools.refresh()
+    assert not window.computer_tools.browser_background_button.isEnabled()
 
 
 def test_stop_button_retries_cleanup_when_background_mode_is_already_disabled(
@@ -275,11 +293,11 @@ def test_stop_button_retries_cleanup_when_background_mode_is_already_disabled(
     host["sessions"] = [
         dict(session_id="a" * 32, kind="browser", tabs=0, task="fixture", closing=True)
     ]
-    window._refresh_host()
+    window.computer_tools.refresh()
     calls = []
     monkeypatch.setattr(window, "run_background", lambda fn: fn())
     monkeypatch.setattr("udb.host_client.command", lambda agent, op: calls.append(op))
-    assert window.host_stop_button.isEnabled()
+    assert window.computer_tools.host_stop_button.isEnabled()
     window.stop_host_local()
     assert calls == ["stop_all"]
 
@@ -301,7 +319,9 @@ def test_failed_window_close_explains_cleanup_and_allows_retry(manager, monkeypa
     monkeypatch.setattr(QMessageBox, "warning", lambda *args: warnings.append(args[2]))
     assert window.close() is False
     assert window.isVisible() and not window._closing and window.timer.isActive()
-    assert warnings == ["Simulated cleanup failure"]
+    assert not warnings
+    assert window.notice.isVisible()
+    assert "thoát" in window.notice.text()
     assert window.close() is True
 
 
@@ -311,119 +331,101 @@ def test_theme_picker_is_persistent_without_altering_grants(manager):
     from udb.ui_theme import current_theme
 
     window, _ = manager
-    chooser = window.theme_picker
-    assert chooser.accessibleName() == "Chế độ giao diện UDB"
-    assert chooser.count() == 3
+    window.go("settings")
+    chooser = window.appearance
+    assert chooser.accessibleName() and chooser.count() == 3
     before = window.agent.projects()
-    try:
-        chooser.setCurrentIndex(chooser.findData("light"))
+    for value in ("light", "dark", "system"):
+        choice = chooser.findData(value)
+        chooser.setCurrentIndex(choice)
+        chooser.activated.emit(choice)
         QApplication.processEvents()
-        assert current_theme().name == "light"
-        assert window.controller.settings()["theme"] == "light"
+        assert window.controller.settings()["theme"] == value
+        if value != "system":
+            assert current_theme().name == value
         assert window.agent.projects() == before
         assert not (window.agent.state / "computer-access.dpapi").exists()
-        chooser.setCurrentIndex(chooser.findData("dark"))
-        QApplication.processEvents()
-        assert current_theme().name == "dark"
-        assert window.controller.settings()["theme"] == "dark"
-        assert window.desktop_pause_button.isEnabled()
-    finally:
-        chooser.setCurrentIndex(chooser.findData("system"))
-        QApplication.processEvents()
+        assert window.pause.isEnabled()
 
 
 def test_compact_navigation_keeps_accessible_routes_and_local_pause(manager):
-    from PySide6.QtCore import Qt
-    from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QApplication
 
     window, _ = manager
-    assert window.sidebar.width() == 200
-    window.sidebar_toggle.click()
+    window.resize(1140, 750)
     QApplication.processEvents()
-    assert window.sidebar.width() == 72
-    assert window.sidebar_toggle.accessibleName() == "Mở rộng thanh điều hướng"
-    for index, button in enumerate(window.nav_buttons):
+    expanded_width = window.rail.width()
+    window.resize(720, 390)
+    QApplication.processEvents()
+    assert window.rail.width() < expanded_width
+    for index, button in enumerate(window.nav):
         assert button.text() == ""
-        assert button.accessibleName() == window.nav_names[index]
+        assert button.accessibleName() == window.navigation[index][1]
         assert button.toolTip()
-        assert button.maximumWidth() == 56
-    QTest.mouseClick(window.nav_buttons[2], Qt.MouseButton.LeftButton)
-    assert window.stack.currentIndex() == 2
-    QTest.mouseClick(window.nav_buttons[5], Qt.MouseButton.LeftButton)
-    assert window.stack.currentIndex() == 5
-    assert window.desktop_pause_button.isEnabled()
-    window.sidebar_toggle.click()
+        button.click()
+        assert window.stack.currentIndex() == index
+        assert window.pause.isEnabled()
+    window.resize(1140, 750)
     QApplication.processEvents()
-    assert window.sidebar.width() == 200
-    assert window.nav_buttons[1].text().startswith("Quyền AI")
+    assert window.rail.width() == expanded_width
+    assert all(button.text().strip() for button in window.nav)
     assert not (window.agent.state / "computer-access.dpapi").exists()
 
 
 def test_dashboard_displays_independent_connection_evidence(manager, monkeypatch):
     window, _ = manager
-    assert window.local_health.accessibleName() == "Sẵn sàng"
-    assert window.chatgpt_health.accessibleName() == "Chưa xác minh"
-    assert window.chatgpt_health._status[1] == "neutral"
-
-    status = window.controller.status()
-    status.update(cloud_running=True)
-    monkeypatch.setattr(window.controller, "status", lambda: status)
-    window._refresh_connection(set())
-    assert window.cloud_health._status == ("Cloudflare: Đang chạy", "paused")
-    assert window.chatgpt_health._status == ("Chưa xác minh", "neutral")
-    assert "bridge_status" in window.connection_hint.text()
-
-    status["cloud_running"] = False
-    window._refresh_connection(set())
-    assert window.cloud_health._status == ("Cloudflare: Chưa ghép nối", "neutral")
-    assert window._connection_ready is False
+    evidence = window.connection_tools
+    assert evidence.worker._status[1] == "ready"
+    assert evidence.mcp._status[1] == "neutral"
+    monkeypatch.setattr(window.controller, "cloud_state", lambda: (True, False))
+    window.refresh()
+    assert "chạy" in evidence.cloud._status[0].lower()
+    assert evidence.mcp._status[1] == "neutral"
+    assert "Chưa xác minh" in window.evidence.text()
+    monkeypatch.setattr(window.controller, "cloud_state", lambda: (False, False))
+    window.refresh()
+    assert evidence.cloud._status[1] != "ready"
 
 
 def test_failed_health_refresh_clears_stale_green_status(manager, monkeypatch):
     window, _ = manager
 
-    def fail(_agent):
-        raise OSError("Synthetic local worker failed")
+    def fail(*_args):
+        raise OSError("Synthetic PRIVATE worker failure")
 
     monkeypatch.setattr("udb.host_client.status", fail)
     window.refresh()
-    assert window.local_health._status == ("Chưa xác định", "neutral")
-    assert window.desktop_pause_button.isEnabled()
-    assert window.chatgpt_health._status == ("Chưa xác minh", "neutral")
-
-    monkeypatch.setattr(
-        window.controller,
-        "status",
-        lambda: (_ for _ in ()).throw(OSError("Synthetic connection failure")),
-    )
+    assert window.connection_tools.worker._status[1] == "neutral"
+    assert window.pause.isEnabled()
+    assert window.connection_tools.mcp._status[1] == "neutral"
+    monkeypatch.setattr(window.controller, "cloud_state", fail)
     window.refresh()
-    assert window.cloud_health._status == ("Chưa xác định", "neutral")
-    assert window._connection_ready is False
-    assert "Không đọc được Cloudflare" in window.status_label.text()
-    from udb.ui_theme import current_theme
-
-    assert current_theme().muted in window.status_label.styleSheet()
-    assert not window.connect_button.isEnabled()
+    assert window.connection_tools.cloud._status[1] == "neutral"
+    assert not window.device_connect.isEnabled()
+    assert "PRIVATE" not in window.connection_tools.cloud.toolTip()
     assert not (window.agent.state / "computer-access.dpapi").exists()
 
 
 def test_security_inventory_discloses_unsandboxed_access(manager, monkeypatch):
+    from PySide6.QtWidgets import QLabel
+
     window, _ = manager
     baseline = window.agent.projects()
-
     monkeypatch.setattr("udb.computer_access.summary", lambda _agent: {"enabled": True})
-    window._refresh_security()
-    assert window.computer_grant_pill._status[0] == "Đã bật · không sandbox"
-    assert window.computer_grant_pill._status[1] == "paused"
-    assert "kể cả dữ liệu được chặn" in window.computer_grant_detail.text()
-    assert "udb revoke-access" in window.computer_grant_detail.text()
-
+    window.go("permissions")
+    window.refresh()
+    assert window.grant_state._status == ("Bật", "paused")
+    descriptions = " ".join(
+        label.text() for label in window.stack.currentWidget().findChildren(QLabel)
+    )
+    assert "Sandbox" in descriptions
+    assert "udb revoke-access" in descriptions
+    assert "chặn" in descriptions or "bảo vệ" in descriptions
     monkeypatch.setattr(
         "udb.computer_access.summary", lambda _agent: {"enabled": False}
     )
-    window._refresh_security()
-    assert window.computer_grant_pill._status[0] == "Không khả dụng"
+    window.refresh()
+    assert window.grant_state._status == ("Tắt", "neutral")
     assert window.agent.projects() == baseline
     assert not (window.agent.state / "computer-access.dpapi").exists()
 
@@ -434,13 +436,15 @@ def test_security_inventory_fails_closed_without_changing_owner_permissions(
     window, _ = manager
 
     def unavailable(_agent):
-        raise OSError("Synthetic grant status unavailable")
+        raise OSError("Synthetic PRIVATE grant failure")
 
     monkeypatch.setattr("udb.computer_access.summary", unavailable)
     window.refresh()
-    assert window.computer_grant_pill._status == ("Chưa xác minh", "neutral")
-    assert "không đọc được" in window.footer_status.text()
-    assert window.desktop_pause_button.isEnabled()
+    assert window.grant_state._status == ("Chưa rõ", "neutral")
+    assert not window.grant.isEnabled()
+    assert "kiểm tra" in window.grant_detail.text().lower()
+    assert "PRIVATE" not in window.grant_detail.text()
+    assert window.pause.isEnabled()
     assert not (window.agent.state / "computer-access.dpapi").exists()
 
 
@@ -464,18 +468,18 @@ def test_activity_filters_update_without_touching_job_contents(manager):
                     ),
                 ),
             )
-    window._refresh_jobs()
-    assert window.jobs.topLevelItemCount() == 3
-    window.job_group_filter.setCurrentText("Cần chú ý")
-    assert window.jobs.topLevelItemCount() == 1
-    assert window.jobs.topLevelItem(0).text(0) == "beta"
-    window.job_search.setText("alpha")
-    assert window.jobs.topLevelItemCount() == 0
-    assert "0/3" in window.job_filter_feedback.text()
-    window.job_search.setText("")
-    assert window.jobs.topLevelItemCount() == 1
-    window.job_group_filter.setCurrentText("Tất cả")
-    assert window.jobs.topLevelItemCount() == 3
+    window.project_tools._refresh_jobs()
+    assert window.project_tools.jobs.topLevelItemCount() == 3
+    window.project_tools.job_group_filter.setCurrentText("Cần chú ý")
+    assert window.project_tools.jobs.topLevelItemCount() == 1
+    assert window.project_tools.jobs.topLevelItem(0).text(0) == "beta"
+    window.project_tools.job_search.setText("alpha")
+    assert window.project_tools.jobs.topLevelItemCount() == 0
+    assert "0/3" in window.project_tools.job_filter_feedback.text()
+    window.project_tools.job_search.setText("")
+    assert window.project_tools.jobs.topLevelItemCount() == 1
+    window.project_tools.job_group_filter.setCurrentText("Tất cả")
+    assert window.project_tools.jobs.topLevelItemCount() == 3
     assert window.agent.connect is not None
     assert not (window.agent.state / "computer-access.dpapi").exists()
 
@@ -487,34 +491,27 @@ def test_copy_safe_diagnostics_command_and_keyboard_shortcuts(manager):
 
     window, _ = manager
     assert "Ctrl+3" not in window.controller.settings()
-    window.navigate(4)
-    button = next(
-        child
-        for child in window.stack.currentWidget().findChildren(
-            __import__("udb.manager_widgets", fromlist=["MotionButton"]).MotionButton
-        )
-        if child.accessibleName() == "Sao chép lệnh udb doctor --cloud --json"
-    )
+    window.go("devices")
+    button = window.connection_tools.doctor_copy
+    assert button.accessibleName()
     button.click()
     assert QApplication.clipboard().text() == "udb doctor --cloud --json"
-    window.navigate(5)
+    window.go("computer")
     QTest.keyClick(window, Qt.Key.Key_3, Qt.KeyboardModifier.ControlModifier)
     QApplication.processEvents()
     assert window.stack.currentIndex() == 2
-    assert window.job_search.accessibleName() == "Tìm công việc theo thông tin"
+    window.go("jobs")
+    assert window.project_tools.job_search.accessibleName()
 
 
-def test_paired_cloud_ui_copies_cloud_readiness_probe(tmp_path, manager, monkeypatch):
-    """Paired UDB should not offer the plain doctor command without --cloud."""
+def test_paired_cloud_ui_copies_cloud_readiness_probe(manager, monkeypatch):
     import json
+    import time
 
     from PySide6.QtWidgets import QApplication
 
-    from udb.manager import MainWindow, make_app
-    from udb.manager_widgets import MotionButton
-
-    app = make_app()
-    (tmp_path / "cloud-pairing.json").write_text(
+    window, _ = manager
+    (window.agent.home / "cloud-pairing.json").write_text(
         json.dumps(
             {
                 "relay": "https://example.workers.dev",
@@ -523,45 +520,30 @@ def test_paired_cloud_ui_copies_cloud_readiness_probe(tmp_path, manager, monkeyp
         ),
         encoding="utf-8",
     )
-    # Reuse the isolated GUI backend/status mocks from the existing fixture.
-    controller = DesktopController(tmp_path, monitor=False)
-    window = MainWindow(tmp_path, controller)
-    window.timer.stop()
-    try:
-        assert window.live_button.isEnabled()
-        window.navigate(4)
-        buttons = window.stack.currentWidget().findChildren(MotionButton)
-        button = next(
-            widget
-            for widget in buttons
-            if widget.accessibleName() == "Sao chép lệnh udb doctor --cloud --json"
-        )
-        button.click()
-        assert QApplication.clipboard().text() == "udb doctor --cloud --json"
-
+    window.go("devices")
+    window.refresh()
+    window.connection_tools.doctor_copy.click()
+    assert QApplication.clipboard().text() == "udb doctor --cloud --json"
+    reports = [
+        (
+            {"result": "failed", "reason": "oauth_challenge_missing_or_wrong_status"},
+            "OAuth",
+        ),
+        ({"result": "passed_public_preflight"}, "ChatGPT"),
+    ]
+    for report, expected in reports:
         monkeypatch.setattr(
-            "udb.cloud_preflight.paired_report",
-            lambda home: {
-                "result": "failed",
-                "reason": "oauth_challenge_missing_or_wrong_status",
-            },
+            "udb.cloud_preflight.paired_report", lambda _home, value=report: value
         )
-        monkeypatch.setattr(window, "run_background", lambda fn, done: done(fn()))
-        window.cloud_probe_button.click()
-        assert "Managed OAuth" in window.cloud_probe_status.text()
-        assert "chưa sẵn sàng" in window.cloud_probe_status.text()
-
-        monkeypatch.setattr(
-            "udb.cloud_preflight.paired_report",
-            lambda home: {"result": "passed_public_preflight"},
-        )
-        window.cloud_probe_button.click()
-        assert "công khai: đạt" in window.cloud_probe_status.text()
-        assert "ChatGPT" in window.cloud_probe_status.text()
-        assert not (tmp_path / "cloud-device-token").exists()
-    finally:
-        window.close()
-        app.processEvents()
+        window.connection_tools.probe_button.click()
+        until = time.monotonic() + 3
+        while window.busy and time.monotonic() < until:
+            QApplication.processEvents()
+            time.sleep(0.01)
+        assert not window.busy
+        assert expected in window.connection_tools.probe_status.text()
+        assert window.connection_tools.mcp._status[1] == "neutral"
+    assert not (window.agent.home / "cloud-device-token").exists()
 
 
 def test_activity_timeline_uses_only_presented_metadata(manager, monkeypatch):
@@ -579,37 +561,34 @@ def test_activity_timeline_uses_only_presented_metadata(manager, monkeypatch):
             },
         }
     ]
-    monkeypatch.setattr(window.activity_feed, "poll", lambda: events)
-    window._refresh_activity()
-    assert window.activity_timeline.topLevelItemCount() == 1
-    row = window.activity_timeline.topLevelItem(0)
+    monkeypatch.setattr(window.project_tools.activity_feed, "poll", lambda: events)
+    window.project_tools._refresh_activity()
+    assert window.project_tools.activity_timeline.topLevelItemCount() == 1
+    row = window.project_tools.activity_timeline.topLevelItem(0)
     displayed = " ".join(row.text(i) for i in range(3))
     assert "Tệp trên máy" in displayed
     assert "PASS" in displayed
     assert row.toolTip(2) == "Đã trả kết quả"
     assert "PRIVATE SECRET" not in displayed
-    window._refresh_activity()
-    assert window.activity_timeline.topLevelItemCount() == 1
+    window.project_tools._refresh_activity()
+    assert window.project_tools.activity_timeline.topLevelItemCount() == 1
     events[:] = []
-    window._refresh_activity()
-    assert window.activity_timeline.topLevelItemCount() == 0
+    window.project_tools._refresh_activity()
+    assert window.project_tools.activity_timeline.topLevelItemCount() == 0
 
 
 def test_persistent_app_header_tracks_navigation_not_remote_authorization(manager):
     from PySide6.QtWidgets import QApplication
 
     window, _ = manager
-    window.navigate(1)
-    assert window.header_title.text() == "Quyền AI"
-    window.navigate(2)
-    assert window.header_title.text() == "Tiến trình"
-    assert "ChatGPT" in window.header_connection.toolTip()
-    for width, height in ((940, 640), (1220, 820)):
-        window.resize(width, height)
-        QApplication.processEvents()
-        assert window.header_title.isVisible()
-        assert window.header_connection.isVisible()
-        assert window.header_connection.text().startswith("●  Cloudflare:")
+    for route, index in (("approvals", 6), ("jobs", 7), ("computer", 8)):
+        window.go(route)
+        assert window.heading.text() == window.navigation[index][1]
+        for width, height in ((720, 390), (1220, 820)):
+            window.resize(width, height)
+            QApplication.processEvents()
+            assert window.heading.isVisible() and window.header_privilege.isVisible()
+            assert window.pause.isEnabled()
     assert not (window.agent.state / "computer-access.dpapi").exists()
 
 
@@ -629,7 +608,7 @@ def test_audit_export_never_contains_raw_payload_or_ids(manager, monkeypatch, tm
         "at": 0,
         "details": {"content": secret, "action": "read"},
     }
-    monkeypatch.setattr(window.activity_feed, "poll", lambda: [event])
+    monkeypatch.setattr(window.project_tools.activity_feed, "poll", lambda: [event])
     target = tmp_path / "owner-export.json"
     monkeypatch.setattr(
         QMessageBox, "question", lambda *args, **kwargs: QMessageBox.StandardButton.Yes
@@ -639,7 +618,7 @@ def test_audit_export_never_contains_raw_payload_or_ids(manager, monkeypatch, tm
     )
     monkeypatch.setattr(QMessageBox, "information", lambda *a: None)
     monkeypatch.setattr(QMessageBox, "warning", lambda *a: None)
-    window.export_activity()
+    window.project_tools.export_activity()
     data = target.read_text(encoding="utf-8")
     records = json.loads(data)
     assert len(records) == 1
@@ -649,35 +628,38 @@ def test_audit_export_never_contains_raw_payload_or_ids(manager, monkeypatch, tm
     assert "SECRET_CALL_ID" not in data
     # Exclusive creation must not overwrite an existing owner file.
     target.write_text("OWNER KEEP", encoding="utf-8")
-    window.export_activity()
+    window.project_tools.export_activity()
     assert target.read_text(encoding="utf-8") == "OWNER KEEP"
 
 
 def test_mcp_activity_tab_stays_available_with_no_sandbox_jobs(manager, monkeypatch):
     window, _ = manager
-    assert window.jobs.topLevelItemCount() == 0
+    tools = window.project_tools
+    assert tools.jobs.topLevelItemCount() == 0
     monkeypatch.setattr(
-        window.activity_feed,
+        tools.activity_feed,
         "poll",
         lambda: [
-            {
-                "seq": 1,
-                "kind": "result",
-                "tool": "host_browser",
-                "status": "PASS",
-                "at": 0,
-                "details": {},
-            }
+            dict(
+                seq=1,
+                kind="result",
+                tool="host_browser",
+                status="PASS",
+                at=0,
+                details={},
+            )
         ],
     )
-    window._refresh_activity()
-    window._refresh_jobs()
-    assert window.job_tabs.isVisible() is False  # Jobs page isn't active.
+    tools._refresh_activity()
+    tools._refresh_jobs()
+    assert not tools.job_tabs.isVisible()
+    window.go("jobs")
+    tools.job_tabs.setCurrentWidget(tools.activity_panel)
+    assert tools.job_tabs.isVisible()
+    assert tools.activity_timeline.topLevelItemCount() == 1
+    # The single Live route remains separately reachable from all pages.
     window.open_live()
-    assert window.job_tabs.isVisible()
-    assert window.job_tabs.currentWidget() is window.activity_panel
-    assert window.activity_timeline.topLevelItemCount() == 1
-    assert not window.jobs_empty.isVisible()
+    assert window.stack.currentWidget() is window.live
 
 
 def test_live_window_keeps_call_and_result_with_manager_running(manager):
@@ -707,26 +689,25 @@ def test_security_posture_panel_is_owner_local_and_read_only(manager, monkeypatc
     from udb.desktop_control import pause_local
 
     window, _ = manager
-    window.navigate(3)
-    assert window.security_approval_status._status == ("0 yêu cầu", "neutral")
-    assert window.security_autonomy_status._status == ("Không bật", "neutral")
-    assert window.security_pause_status._status == ("Chưa tạm dừng", "neutral")
-    assert window.security_observed.text().startswith("Lần kiểm tra trên máy:")
-
+    tools = window.project_tools
+    window.go("permissions")
+    assert tools.security_approval_status._status == ("0 yêu cầu", "neutral")
+    assert tools.security_autonomy_status._status == ("Không bật", "neutral")
+    assert tools.security_pause_status._status == ("Chưa tạm dừng", "neutral")
+    assert tools.security_observed.text()
     pause_local(window.agent, True)
     try:
-        window._refresh_host()
-        assert window.security_pause_status._status == ("Đang tạm dừng", "owner")
-        assert "nền" in window.security_pause_status.toolTip()
-        assert window.desktop_resume_button.isEnabled()
+        window.refresh()
+        assert tools.security_pause_status._status == ("Đang tạm dừng", "owner")
+        assert "nền" in tools.security_pause_status.toolTip()
+        assert window.computer_tools.desktop_resume_button.isEnabled()
     finally:
         pause_local(window.agent, False)
-
     monkeypatch.setattr(
         window.agent, "source_autonomy_projects", lambda: {"synthetic-project"}
     )
-    window._refresh_projects()
-    assert window.security_autonomy_status._status == ("1 dự án", "paused")
+    window.refresh()
+    assert tools.security_autonomy_status._status == ("1 dự án", "paused")
     assert not (window.agent.state / "computer-access.dpapi").exists()
 
 
@@ -734,22 +715,24 @@ def test_security_posture_never_keeps_successful_state_after_read_failure(
     manager, monkeypatch
 ):
     window, _ = manager
-    assert window.security_pause_status._status[0] == "Chưa tạm dừng"
+    tools = window.project_tools
+    assert tools.security_pause_status._status[0] == "Chưa tạm dừng"
 
     def unavailable(*_args, **_kwargs):
         raise OSError("Synthetic status failure")
 
-    monkeypatch.setattr("udb.host_client.status", unavailable)
+    window.go("permissions")
+    monkeypatch.setattr("udb.desktop_control.paused", unavailable)
     monkeypatch.setattr(window.agent, "pending_local", unavailable)
     monkeypatch.setattr(window.agent, "source_autonomy_projects", unavailable)
     window.refresh()
     for pill in (
-        window.security_pause_status,
-        window.security_approval_status,
-        window.security_autonomy_status,
+        tools.security_pause_status,
+        tools.security_approval_status,
+        tools.security_autonomy_status,
     ):
         assert pill._status == ("Chưa xác minh", "neutral")
-    assert window.desktop_pause_button.isEnabled()
+    assert window.pause.isEnabled()
     assert not (window.agent.state / "computer-access.dpapi").exists()
 
 
@@ -758,15 +741,13 @@ def test_global_privilege_indicator_warns_about_unsandboxed_scope(manager, monke
 
     window, _ = manager
     monkeypatch.setattr("udb.computer_access.summary", lambda _agent: {"enabled": True})
-    window._refresh_security()
-    assert window.header_privilege._status == ("Windows: không sandbox", "paused")
-    assert "không áp dụng" in window.header_privilege.toolTip()
-    window.navigate(0)
-    QApplication.processEvents()
-    assert window.header_privilege.isVisible()
-    window.navigate(5)
-    QApplication.processEvents()
-    assert window.header_privilege.isVisible()
+    window.refresh()
+    assert window.header_privilege._status[1] == "paused"
+    assert "ngoài Sandbox" in window.header_scope.text()
+    for index in range(window.stack.count()):
+        window.navigate(index)
+        QApplication.processEvents()
+        assert window.header_privilege.isVisible()
     assert not (window.agent.state / "computer-access.dpapi").exists()
 
 
@@ -777,39 +758,34 @@ def test_global_privilege_indicator_fails_closed_and_distinguishes_scopes(
     monkeypatch.setattr(
         "udb.computer_access.summary", lambda _agent: {"enabled": False}
     )
-    window._refresh_security()
-    assert window.header_privilege._status == ("Quyền máy: không bật", "neutral")
-    assert "Sandbox" in window.header_privilege.toolTip()
+    window.refresh()
+    assert window.header_privilege._status == ("Quyền Windows · tắt", "neutral")
 
     def unreadable(_agent):
         raise OSError("PRIVATE_UNTRUSTED_PATH")
 
     monkeypatch.setattr("udb.computer_access.summary", unreadable)
     window.refresh()
-    assert window.header_privilege._status == ("Quyền máy: chưa xác minh", "neutral")
+    assert window.header_privilege._status == ("Quyền Windows · chưa rõ", "neutral")
     assert "PRIVATE_UNTRUSTED_PATH" not in window.header_privilege.toolTip()
-    assert window.desktop_pause_button.isEnabled()
+    assert window.pause.isEnabled()
     assert not (window.agent.state / "computer-access.dpapi").exists()
 
 
 def test_connection_onboarding_only_uses_observed_local_health(manager, monkeypatch):
     window, host = manager
-    assert window.setup_agent_health._status == ("Sẵn sàng", "ready")
-    assert window.setup_chatgpt_health._status == ("Chưa xác minh", "neutral")
-
+    assert window.connection_tools.worker._status[1] == "ready"
+    assert window.connection_tools.mcp._status[1] == "neutral"
     host["worker_ready"] = False
-    window._refresh_host()
-    assert window.setup_agent_health._status == ("Chưa sẵn sàng", "paused")
+    window.refresh()
+    assert window.connection_tools.worker._status[1] != "ready"
     host["worker_ready"] = True
-    window._refresh_host()
-    assert window.setup_agent_health._status == ("Sẵn sàng", "ready")
-
-    status = dict(window.controller.status())
-    status.update(cloud_running=True)
-    monkeypatch.setattr(window.controller, "status", lambda: status)
-    window._refresh_connection(set())
-    assert window.setup_cloud_health._status == ("Cloudflare: Đang chạy", "paused")
-    assert window.setup_chatgpt_health._status == ("Chưa xác minh", "neutral")
+    window.refresh()
+    assert window.connection_tools.worker._status[1] == "ready"
+    monkeypatch.setattr(window.controller, "cloud_state", lambda: (True, False))
+    window.refresh()
+    assert "chạy" in window.connection_tools.cloud._status[0].lower()
+    assert window.connection_tools.mcp._status[1] == "neutral"
     assert not (window.agent.state / "computer-access.dpapi").exists()
 
 
@@ -817,22 +793,24 @@ def test_onboarding_fail_closed_if_host_or_cloud_status_unreadable(
     manager, monkeypatch
 ):
     window, _ = manager
-    status = dict(window.controller.status())
-    status.update(cloud_running=True)
-    monkeypatch.setattr(window.controller, "status", lambda: status)
-    window._refresh_connection(set())
-    assert window.setup_cloud_health._status == ("Cloudflare: Đang chạy", "paused")
+    monkeypatch.setattr(window.controller, "cloud_state", lambda: (True, False))
+    window.refresh()
+    assert "chạy" in window.connection_tools.cloud._status[0].lower()
 
     def unavailable(*_args, **_kwargs):
         raise OSError("untrusted status error secret")
 
     monkeypatch.setattr("udb.host_client.status", unavailable)
-    monkeypatch.setattr(window.controller, "status", unavailable)
+    monkeypatch.setattr(window.controller, "cloud_state", unavailable)
     window.refresh()
-    assert window.setup_agent_health._status == ("Chưa xác định", "neutral")
-    assert window.setup_cloud_health._status == ("Chưa xác định", "neutral")
-    assert window.setup_chatgpt_health._status == ("Chưa xác minh", "neutral")
-    assert window.desktop_pause_button.isEnabled()
+    for pill in (
+        window.connection_tools.worker,
+        window.connection_tools.cloud,
+        window.connection_tools.mcp,
+    ):
+        assert pill._status[1] == "neutral"
+        assert "untrusted" not in pill.toolTip()
+    assert window.pause.isEnabled()
     assert not (window.agent.state / "computer-access.dpapi").exists()
 
 
@@ -842,34 +820,33 @@ def test_reduced_motion_is_persistent_and_does_not_change_ai_permissions(manager
     window, _ = manager
     app = QApplication.instance()
     before = window.agent.projects()
-    assert not window.reduce_motion.isChecked()
-    window.reduce_motion.setChecked(True)
-    assert app.property("motion") is False
-    assert window.controller.settings()["motion"] is False
+    window.go("settings")
+    before_motion = window.motion.isChecked()
+    window.motion.click()
+    assert app.property("motion") is not before_motion
+    assert window.controller.settings()["motion"] is not before_motion
     assert window.agent.projects() == before
-    assert window.desktop_pause_button.isEnabled()
-    window.reduce_motion.setChecked(False)
-    assert app.property("motion") is True
-    assert window.controller.settings()["motion"] is True
+    assert window.pause.isEnabled()
+    window.motion.click()
+    assert app.property("motion") is before_motion
+    assert window.controller.settings()["motion"] is before_motion
     assert not (window.agent.state / "computer-access.dpapi").exists()
 
 
 def test_reduced_motion_save_error_restores_previous_state(manager, monkeypatch):
-    from PySide6.QtWidgets import QApplication, QMessageBox
+    from PySide6.QtWidgets import QApplication
 
     window, _ = manager
     app = QApplication.instance()
     previous = app.property("motion")
-    warnings = []
+    checked = window.motion.isChecked()
     monkeypatch.setattr(
         window.controller, "save_settings", lambda *_: (_ for _ in ()).throw(OSError())
     )
-    monkeypatch.setattr(QMessageBox, "warning", lambda *args: warnings.append(args[2]))
-    window.reduce_motion.setChecked(True)
-    assert not window.reduce_motion.isChecked()
+    window.motion.click()
+    assert window.motion.isChecked() is checked
     assert app.property("motion") == previous
-    assert len(warnings) == 1
-    assert "trước đó" in warnings[0]
+    assert window.notice.isVisible()
     assert not (window.agent.state / "computer-access.dpapi").exists()
 
 
@@ -879,39 +856,41 @@ def test_failed_pending_refresh_hides_stale_approvals_and_recovers(
     from PySide6.QtWidgets import QTreeWidgetItem
 
     window, _ = manager
+    window.go("approvals")
     request = QTreeWidgetItem(["Stale project", "Sửa file", "100 giây"])
-    window.requests.addTopLevelItem(request)
-    window.pending_rows = {"old": {"id": "old"}}
-    window.pending_title.setText("Old approval")
-    window.pending_code.setPlainText("Old diff or script")
-    window.requests.setVisible(True)
-    window.pending_code.setVisible(True)
-    window.approval_review.setEnabled(True)
-    window.review_button.setEnabled(True)
-    original = window._refresh_requests
+    window.project_tools.requests.addTopLevelItem(request)
+    window.project_tools.pending_rows = {"old": {"id": "old"}}
+    window.project_tools.pending_title.setText("Old approval")
+    window.project_tools.pending_code.setPlainText("Old diff or script")
+    window.project_tools.requests.setVisible(True)
+    window.project_tools.pending_code.setVisible(True)
+    window.project_tools.approval_review.setEnabled(True)
+    window.project_tools.review_button.setEnabled(True)
+    original = window.project_tools._refresh_requests
 
     def unavailable():
         raise OSError("Simulated unavailable pending request database")
 
-    monkeypatch.setattr(window, "_refresh_requests", unavailable)
+    monkeypatch.setattr(window.project_tools, "_refresh_requests", unavailable)
     window.refresh()
-    assert window.pending_rows == {}
-    assert window.requests.topLevelItemCount() == 0
-    assert window.pending_code.toPlainText() == ""
-    assert "Chưa xác minh" in window.pending_title.text()
-    assert not window.approval_review.isEnabled()
-    assert not window.review_button.isEnabled()
-    assert not window.media_auto.isEnabled()
-    assert "Chưa xác minh" in window.nav_buttons[1].accessibleName()
+    assert window.project_tools.pending_rows == {}
+    assert window.project_tools.requests.topLevelItemCount() == 0
+    assert window.project_tools.pending_code.toPlainText() == ""
+    assert "Chưa xác minh" in window.project_tools.pending_title.text()
+    assert not window.project_tools.approval_review.isEnabled()
+    assert not window.project_tools.review_button.isEnabled()
+    assert not window.project_tools.media_auto.isEnabled()
+    assert window.project_tools.approval_notice.text()
 
-    monkeypatch.setattr(window, "_refresh_requests", original)
+    monkeypatch.setattr(window.project_tools, "_refresh_requests", original)
     window.refresh()
-    assert window.media_auto.isEnabled()
-    assert window.requests.topLevelItemCount() == 0
+    assert window.project_tools.media_auto.isEnabled()
+    assert window.project_tools.requests.topLevelItemCount() == 0
 
 
 def test_failed_media_autonomy_read_does_not_leave_checkbox_inert(manager, monkeypatch):
     window, _ = manager
+    window.go("permissions")
     original = window.agent.media_autonomy
 
     def unavailable():
@@ -919,12 +898,12 @@ def test_failed_media_autonomy_read_does_not_leave_checkbox_inert(manager, monke
 
     monkeypatch.setattr(window.agent, "media_autonomy", unavailable)
     window.refresh()
-    assert not window.media_auto.signalsBlocked()
-    assert not window.media_auto.isEnabled()
+    assert not window.project_tools.media_auto.signalsBlocked()
+    assert not window.project_tools.media_auto.isEnabled()
     monkeypatch.setattr(window.agent, "media_autonomy", original)
     window.refresh()
-    assert window.media_auto.isEnabled()
-    assert not window.media_auto.signalsBlocked()
+    assert window.project_tools.media_auto.isEnabled()
+    assert not window.project_tools.media_auto.signalsBlocked()
 
 
 @pytest.mark.parametrize(
@@ -938,8 +917,8 @@ def test_failed_selected_project_permission_read_disables_grant_toggles(
     root = window.agent.home / "projects" / "owned-permission-project"
     root.mkdir(parents=True)
     window.agent.register_local("owner-test", str(root), True)
-    window._refresh_projects()
-    assert window.selected_project
+    window.project_tools._refresh_projects()
+    assert window.project_tools.selected_project
 
     original = getattr(window.agent, method)
 
@@ -947,19 +926,19 @@ def test_failed_selected_project_permission_read_disables_grant_toggles(
         raise OSError("Cannot read grants")
 
     monkeypatch.setattr(window.agent, method, unavailable)
-    window.project_selected()
-    assert not window.sandbox_auto.isEnabled()
-    assert not window.source_auto.isEnabled()
-    assert not window.sandbox_auto.signalsBlocked()
-    assert not window.source_auto.signalsBlocked()
-    assert "Không xác minh được" in window.project_access.text()
+    window.project_tools.project_selected()
+    assert not window.project_tools.sandbox_auto.isEnabled()
+    assert not window.project_tools.source_auto.isEnabled()
+    assert not window.project_tools.sandbox_auto.signalsBlocked()
+    assert not window.project_tools.source_auto.signalsBlocked()
+    assert "Không xác minh được" in window.project_tools.project_access.text()
 
     monkeypatch.setattr(window.agent, method, original)
-    window.project_selected()
-    assert window.sandbox_auto.isEnabled()
-    assert window.source_auto.isEnabled()
-    assert not window.sandbox_auto.signalsBlocked()
-    assert not window.source_auto.signalsBlocked()
+    window.project_tools.project_selected()
+    assert window.project_tools.sandbox_auto.isEnabled()
+    assert window.project_tools.source_auto.isEnabled()
+    assert not window.project_tools.sandbox_auto.signalsBlocked()
+    assert not window.project_tools.source_auto.signalsBlocked()
 
 
 def test_corrupted_common_room_database_shows_local_warning(manager, monkeypatch):
@@ -971,12 +950,12 @@ def test_corrupted_common_room_database_shows_local_warning(manager, monkeypatch
     room.mkdir(parents=True)
     database = room / "workspace.sqlite3"
     database.write_bytes(b"not a valid SQLite database")
-    window.selected_project = {"id": "owned-demo"}
+    window.project_tools.selected_project = {"id": "owned-demo"}
     monkeypatch.setattr(window.agent, "project", lambda _id: (None, root))
     warnings = []
     monkeypatch.setattr(QMessageBox, "warning", lambda *args: warnings.append(args[2]))
 
-    window.open_common_room()
+    window.project_tools.open_common_room()
 
     assert len(warnings) == 1
     assert database.read_bytes() == b"not a valid SQLite database"

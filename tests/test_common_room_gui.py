@@ -19,6 +19,7 @@ def qt_components():
     from udb.common_room_gui import CommonRoomDialog, database_for_project
 
     app = QApplication.instance() or QApplication([])
+    app.setProperty("udb_language", "vi")
     return app, CommonRoomDialog, database_for_project
 
 
@@ -105,7 +106,7 @@ def test_task_revision_refuses_stale_writes(tmp_path):
     with closing(sqlite3.connect(path)) as db, db:
         db.execute("UPDATE tasks SET revision=2,state='doing' WHERE id=1")
     dialog.tasks.setCurrentItem(item)
-    dialog.state.setCurrentText("done")
+    dialog.state.setCurrentIndex(dialog.state.findData("done"))
     with pytest.raises(ValueError, match="đã thay đổi"):
         dialog.update_task()
     with closing(sqlite3.connect(path)) as db, db:
@@ -218,4 +219,127 @@ def test_refresh_failure_hides_stale_messages_and_topic(tmp_path):
     assert dialog.message_detail.toPlainText() == ""
     assert "Không đọc được" in dialog.browser_status.text()
     assert not dialog.topic.signalsBlocked()
+    dialog.close()
+
+
+@pytest.mark.parametrize("language", ["en", "vi"])
+def test_translated_choices_write_canonical_values_and_keep_revision_checks(
+    tmp_path, language
+):
+    app, CommonRoomDialog, _ = qt_components()
+    app.setProperty("udb_language", language)
+    root, path = room_fixture(tmp_path)
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute(
+            "INSERT INTO tasks(request_id,topic,title,state,revision,created_at,updated_at) "
+            "VALUES('task-translation','general','Synthetic task','todo',1,'now','now')"
+        )
+    dialog = CommonRoomDialog(root)
+    dialog.name.setText("Synthetic owner")
+    dialog.join()
+    dialog.kind.setCurrentIndex(dialog.kind.findData("proposal"))
+    dialog.composer.setPlainText("Synthetic proposal")
+    dialog.post()
+    dialog.tasks.setCurrentItem(dialog.tasks.topLevelItem(0))
+    dialog.state.setCurrentIndex(dialog.state.findData("done"))
+    dialog.update_task()
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("SELECT kind FROM messages").fetchone()[0] == "proposal"
+        assert db.execute("SELECT state,revision FROM tasks").fetchone() == ("done", 2)
+    expected = "self-declared" if language == "en" else "tự khai"
+    assert expected in dialog.identity_notice.text()
+    assert dialog.tasks.topLevelItem(0).text(3) == (
+        "Done" if language == "en" else "Hoàn tất"
+    )
+    dialog.close()
+
+
+@pytest.mark.parametrize("language", ["en", "vi"])
+@pytest.mark.parametrize("theme", ["light", "dark"])
+def test_room_pages_fit_compact_window_without_horizontal_clipping(
+    tmp_path, language, theme
+):
+    app, CommonRoomDialog, _ = qt_components()
+    from PySide6.QtWidgets import QScrollArea
+
+    from udb.ui_theme import apply_theme
+
+    app.setProperty("udb_language", language)
+    app.setProperty("motion", False)
+    apply_theme(app, theme)
+    root, _ = room_fixture(tmp_path)
+    dialog = CommonRoomDialog(root)
+    dialog.resize(560, 330)
+    dialog.show()
+    app.processEvents()
+    assert dialog.width() == 560 and dialog.height() == 330
+    for index in range(dialog.tabs.count()):
+        dialog.tabs.setCurrentIndex(index)
+        app.processEvents()
+        scroll = dialog.tabs.currentWidget()
+        assert isinstance(scroll, QScrollArea)
+        assert scroll.horizontalScrollBar().maximum() == 0
+        assert dialog.rect().contains(
+            dialog.refresh_button.mapTo(
+                dialog, dialog.refresh_button.rect().bottomRight()
+            )
+        )
+        assert dialog.identity_notice.height() >= dialog.identity_notice.heightForWidth(
+            dialog.identity_notice.width()
+        )
+    dialog.tabs.setCurrentIndex(0)
+    scroll = dialog.tabs.currentWidget()
+    scroll.ensureWidgetVisible(dialog.send_button)
+    app.processEvents()
+    assert (
+        scroll.viewport()
+        .rect()
+        .contains(
+            dialog.send_button.mapTo(
+                scroll.viewport(), dialog.send_button.rect().center()
+            )
+        )
+    )
+    dialog.close()
+
+
+def test_browser_preview_resizes_without_widening_the_room(tmp_path):
+    import hashlib
+    import json
+    import time
+
+    app, CommonRoomDialog, _ = qt_components()
+    from PySide6.QtGui import QColor, QImage
+
+    root, path = room_fixture(tmp_path)
+    cache = path.parent / "browser-cache"
+    cache.mkdir()
+    image = QImage(1600, 900, QImage.Format.Format_RGB32)
+    image.fill(QColor("#234567"))
+    image_path = cache / "fixture.jpg"
+    image.save(str(image_path), "JPG")
+    stamp = int(time.time() * 1000)
+    (cache / "health.json").write_text(
+        json.dumps(dict(running=True, heartbeat_unix_ms=stamp))
+    )
+    (cache / "latest.json").write_text(
+        json.dumps(
+            dict(
+                file="browser-cache/fixture.jpg",
+                sha256=hashlib.sha256(image_path.read_bytes()).hexdigest(),
+                captured_unix_ms=stamp,
+            )
+        )
+    )
+    dialog = CommonRoomDialog(root)
+    dialog.resize(560, 330)
+    dialog.tabs.setCurrentIndex(2)
+    dialog.show()
+    app.processEvents()
+    preview = dialog.browser_image.pixmap()
+    assert not preview.isNull()
+    assert preview.width() <= dialog.browser_image.width()
+    assert preview.height() <= dialog.browser_image.height()
+    assert dialog.width() == 560
+    assert dialog.tabs.currentWidget().horizontalScrollBar().maximum() == 0
     dialog.close()

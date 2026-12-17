@@ -1,13 +1,13 @@
-"""Regression tests for the desktop manager refresh extraction."""
+"""The compatibility constructor must use the same full window and lifecycle."""
 
 import pytest
 
 
-def test_main_window_uses_dedicated_refresh_mixin():
+def test_main_window_uses_the_unified_workspace_refresh():
     pytest.importorskip("PySide6.QtCore")
-    # Import Qt UI lazily so headless tests can inspect the module state first.
     from udb.manager import MainWindow
-    from udb.manager_refresh import ManagerRefreshMixin
+    from udb.workspace_window import Workspace
 
-    assert issubclass(MainWindow, ManagerRefreshMixin)
-    assert MainWindow.refresh is ManagerRefreshMixin.refresh
+    assert issubclass(MainWindow, Workspace)
+    assert MainWindow.refresh is Workspace.refresh
+    assert MainWindow.closeEvent is Workspace.closeEvent

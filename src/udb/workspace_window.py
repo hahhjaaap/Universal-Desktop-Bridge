@@ -1,4 +1,4 @@
-"""Everyday UDB workspace. Advanced project tools share the same local controller."""
+"""One native Orbit workspace for connection, projects and owner controls."""
 
 from __future__ import annotations
 
@@ -45,18 +45,23 @@ from .desktop_window import DesktopWindow
 from .manager_widgets import StatusPill, Worker
 from .onboarding import paired_cloud
 from .ui_theme import normalize_preference
+from .workspace_components import actions
+from .workspace_components import page as _page
+from .workspace_computer import ComputerPage
+from .workspace_connection import ConnectionTools
+from .workspace_projects import ProjectPages
 
-
-def _page():
-    page = QWidget()
-    page.setObjectName("Stage")
-    layout = box(page, gap=18)
-    scroll = QScrollArea()
-    scroll.setWidgetResizable(True)
-    scroll.setWidget(page)
-    scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-    layout.setContentsMargins(0, 0, 4, 4)
-    return scroll, layout
+ROUTES = (
+    "overview",
+    "live",
+    "devices",
+    "permissions",
+    "settings",
+    "projects",
+    "approvals",
+    "jobs",
+    "computer",
+)
 
 
 def _choice(labels, selected, slot):
@@ -86,9 +91,10 @@ class Workspace(DesktopWindow):
         self.feed = ActivityFeed(self.agent.home)
         self._browser_handed_off = False
         self.diagnostics = None
+        self.mcp_verified = False
         self.probe = None
         self.machine = platform.node() or tr("This PC", "Máy này")
-        self.setMinimumSize(710, 490)
+        self.setMinimumSize(710, 380)
         screen = self.screen().availableGeometry()
         self.resize(min(1170, screen.width() - 24), min(790, screen.height() - 56))
         self._shown = False
@@ -96,12 +102,23 @@ class Workspace(DesktopWindow):
         self.shortcuts()
 
     def build(self, index=0):
+        for name in ("project_tools", "computer_tools", "connection_tools"):
+            previous = getattr(self, name, None)
+            if previous is not None:
+                previous.deleteLater()
+        self.project_tools = ProjectPages(self)
+        self.computer_tools = ComputerPage(self)
+        self.connection_tools = ConnectionTools(self)
         self.navigation = [
             ("overview", tr("Overview", "Tổng quan")),
             ("live", "UDB Live"),
             ("devices", tr("Devices", "Thiết bị")),
             ("shield", tr("Permissions", "Quyền truy cập")),
             ("settings", tr("Settings", "Cài đặt")),
+            ("folder", tr("Projects", "Dự án")),
+            ("check", tr("Approvals", "Phê duyệt")),
+            ("clock", tr("Jobs", "Công việc")),
+            ("pc", tr("Computer", "Máy tính")),
         ]
         central = QWidget()
         central.setObjectName("Root")
@@ -111,36 +128,36 @@ class Workspace(DesktopWindow):
         self.rail.setObjectName("Rail")
         sidebar = box(self.rail, pad=15, gap=6)
         self.logo = brand()
-        self.logo.setContentsMargins(8, 11, 0, 26)
+        self.logo.setContentsMargins(8, 6, 0, 12)
         sidebar.addLayout(self.logo)
         self.group = text(tr("WORKSPACE", "KHÔNG GIAN"), "Kicker")
         self.group.setContentsMargins(12, 0, 0, 7)
         sidebar.addWidget(self.group)
+        navigation = QWidget()
+        navigation.setObjectName("RailContent")
+        nav_layout = box(navigation, gap=5)
+        self.nav_scroll = QScrollArea()
+        self.nav_scroll.setWidgetResizable(True)
+        self.nav_scroll.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        self.nav_scroll.setWidget(navigation)
+        sidebar.addWidget(self.nav_scroll, 1)
         self.nav = []
         for i, (icon, title) in enumerate(self.navigation):
-            if i == 4:
-                sidebar.addStretch()
             nav = Button(title, icon, kind="Navigation")
             nav.setCheckable(True)
             nav.setAccessibleName(title)
             nav.setToolTip(f"{title}    Ctrl+{i + 1}")
             nav.clicked.connect(lambda _, pos=i: self.navigate(pos))
-            sidebar.addWidget(nav)
             self.nav.append(nav)
-        self.more = Button(
-            tr("Advanced", "Nâng cao"),
-            "advanced",
-            lambda: self.open_advanced(0),
-            "Navigation",
-        )
-        self.more.setAccessibleName(self.more.text())
-        self.more.setToolTip(
-            tr("Project tools and approvals", "Công cụ dự án và phê duyệt")
-        )
-        sidebar.addWidget(self.more)
-        sidebar.addSpacing(12)
+        for i in (0, 1, 2, 8, 3, 5, 6, 7):
+            nav_layout.addWidget(self.nav[i])
+        nav_layout.addStretch()
+        sidebar.addWidget(self.nav[4])
+        sidebar.addSpacing(4)
         sidebar.addWidget(text("", "Ray"))
-        sidebar.addSpacing(10)
+        sidebar.addSpacing(4)
         self.machine_name = text(self.machine, "Strong")
         self.machine_name.setToolTip(self.machine)
         self.machine_name.setSizePolicy(
@@ -154,9 +171,9 @@ class Workspace(DesktopWindow):
         sidebar.addLayout(line(Glyph("pc", 20, tile=True), self.side_info))
         sidebar.addSpacing(5)
         layout.addWidget(self.rail)
-        self.body = box(gap=18)
+        self.body = box(gap=12)
         layout.addLayout(self.body, 1)
-        self.heading = text("", "Heading")
+        self.heading = text("", "Heading", True)
         self.quick = Button(
             tr("Quick controls", "Thao tác nhanh"), "bolt", self.show_quick
         )
@@ -168,10 +185,24 @@ class Workspace(DesktopWindow):
         self.cut.setToolTip(self.cut.text())
         self.pause = Button("", "pause", self.toggle_pause, "Alert")
         self.body.addLayout(line(self.heading, None, self.quick, self.cut, self.pause))
+        self.header_privilege = StatusPill()
+        self.header_privilege.setAccessibleDescription(
+            tr(
+                "Current Windows access, separate from project and Sandbox permissions.",
+                "Quyền Windows hiện tại, độc lập với quyền dự án và Sandbox.",
+            )
+        )
+        self.header_scope = text("", "Fine", True)
+        self.body.addLayout(line(self.header_privilege, self.header_scope, None))
         self.notice = text("", "Note", True)
         self.notice.hide()
         self.body.addWidget(self.notice)
         self.stack = QStackedWidget()
+        # A hidden page's preferred width must not enlarge the native shell.
+        # Each page manages its own responsive layout and scrollable content.
+        self.stack.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding
+        )
         self.body.addWidget(self.stack, 1)
         self.stack.addWidget(self.overview())
         self.live = LiveWindow(self.agent.home, embedded=True)
@@ -179,6 +210,10 @@ class Workspace(DesktopWindow):
         self.stack.addWidget(self.devices())
         self.stack.addWidget(self.permissions())
         self.stack.addWidget(self.preferences())
+        self.stack.addWidget(self.project_tools.build_projects())
+        self.stack.addWidget(self.project_tools.build_approvals())
+        self.stack.addWidget(self.project_tools.build_jobs())
+        self.stack.addWidget(self.computer_tools.build())
         self.fit()
         self.navigate(index)
 
@@ -325,14 +360,15 @@ class Workspace(DesktopWindow):
         self.copy = Button(
             tr("Copy MCP address", "Sao chép địa chỉ MCP"), "copy", self.copy_address
         )
-        body.addLayout(
-            line(
+        body.addWidget(
+            actions(
                 self.copy,
                 Button(tr("Open ChatGPT", "Mở ChatGPT"), "out", self.open_chatgpt),
                 None,
             )
         )
         layout.addWidget(panel)
+        layout.addWidget(self.connection_tools.build())
         layout.addStretch()
         return page
 
@@ -351,6 +387,16 @@ class Workspace(DesktopWindow):
             )
         )
         body.addWidget(self.grant_detail)
+        body.addWidget(
+            text(
+                tr(
+                    "Full computer access runs outside Sandbox. It can reach data your Windows account can read, including folders blocked in project mode. Revoke it here or run udb revoke-access.",
+                    "Toàn quyền máy tính chạy ngoài Sandbox. Quyền này có thể truy cập dữ liệu tài khoản Windows đọc được, kể cả dữ liệu được chặn trong chế độ dự án. Thu hồi tại đây hoặc chạy udb revoke-access.",
+                ),
+                "Fine",
+                True,
+            )
+        )
         body.addLayout(line(self.grant, None))
         layout.addWidget(panel)
         self.input_control = Button("", "cursor", self.toggle_pause)
@@ -389,6 +435,7 @@ class Workspace(DesktopWindow):
                 ),
             ],
         )
+        layout.addWidget(self.project_tools.build_protection())
         layout.addStretch()
         return page
 
@@ -485,9 +532,9 @@ class Workspace(DesktopWindow):
                 text("Universal Desktop Bridge   ·   " + VERSION, "Fine", True),
                 None,
                 Button(
-                    tr("Advanced tools", "Công cụ nâng cao"),
+                    tr("Connection tools", "Công cụ kết nối"),
                     "out",
-                    lambda: self.open_advanced(4),
+                    lambda: self.go("devices"),
                     "Link",
                 ),
             )
@@ -504,10 +551,9 @@ class Workspace(DesktopWindow):
         compact = self.width() < 980
         self.rail.setFixedWidth(86 if compact else 214)
         margin = 18 if compact else 30
-        self.body.setContentsMargins(margin, 22, margin, 20)
+        self.body.setContentsMargins(margin, 14, margin, 14)
         for i, item in enumerate(self.nav):
             item.setText("" if compact else "  " + self.navigation[i][1])
-        self.more.setText("" if compact else "  " + tr("Advanced", "Nâng cao"))
         self.logo.itemAt(1).widget().setVisible(not compact)
         self.group.setVisible(not compact)
         self.side_info.setVisible(not compact)
@@ -527,14 +573,21 @@ class Workspace(DesktopWindow):
         )
 
     def navigate(self, index):
+        if not 0 <= index < self.stack.count():
+            return
         self.stack.setCurrentIndex(index)
         self.heading.setText(self.navigation[index][1])
         for i, item in enumerate(self.nav):
             item.setChecked(i == index)
             item.refresh_theme()
+        if index != 4:
+            self.nav_scroll.ensureWidgetVisible(self.nav[index])
         if index == 4:
             self.startup_state()
         self.refresh()
+
+    def go(self, route):
+        self.navigate(ROUTES.index(route))
 
     def preference_error(self):
         self.warn()
@@ -546,8 +599,14 @@ class Workspace(DesktopWindow):
     def translate(self):
         if self._closing:
             return
+        if self.busy:
+            self._translation_pending = True
+            return
+        self._translation_pending = False
+        state = self.project_tools.state()
         self.diagnostics = None
         self.build(self.stack.currentIndex())
+        self.project_tools.restore_state(state)
         if self.quick_controls:
             self.quick_controls.translate()
             self.quick_controls.sync()
@@ -635,12 +694,21 @@ class Workspace(DesktopWindow):
             count = self.agent.pending_local(count_only=True)
         except Exception:
             count = None
-        active, refused = self.controller.cloud_state()
+        try:
+            active, refused = self.controller.cloud_state()
+            self.cloud_unknown = False
+        except Exception:
+            active, refused, self.cloud_unknown = False, False, True
+            invalid = True
         if getattr(self, "active", False) != active:
             self.diagnostics = None
         self.active = active
         self._connection(invalid, refused)
         self._access(grant, count)
+        self.computer_tools.refresh(self.host, self.paused)
+        self.connection_tools.refresh()
+        if self.stack.currentIndex() in (3, 5, 6, 7):
+            self.project_tools.refresh()
         if self.stack.currentIndex() == 0:
             self._recent()
         if self.quick_controls:
@@ -704,7 +772,7 @@ class Workspace(DesktopWindow):
             if paired
             else tr("Pair device", "Ghép thiết bị")
         )
-        self.device_connect.setEnabled(not self.busy)
+        self.device_connect.setEnabled(not self.busy and not self.cloud_unknown)
         self.cut.setVisible(self.active)
         self.cut.setEnabled(not self.busy)
         self.verify.setVisible(paired)
@@ -735,6 +803,8 @@ class Workspace(DesktopWindow):
             or time.monotonic() - self.checked_at > 60
         ):
             self.diagnostics = None
+        if not self.diagnostics:
+            self.mcp_verified = False
         self.evidence.setText(
             self.diagnostics[1]
             if self.diagnostics
@@ -798,8 +868,28 @@ class Workspace(DesktopWindow):
         self.grant_state.set_status(
             self.glances[1].text(), "paused" if enabled else "neutral"
         )
+        self.header_privilege.set_status(
+            tr("Windows access · unknown", "Quyền Windows · chưa rõ")
+            if enabled is None
+            else tr("Windows access · on", "Quyền Windows · đang bật")
+            if enabled
+            else tr("Windows access · off", "Quyền Windows · tắt"),
+            "paused" if enabled else "neutral",
+        )
+        self.header_scope.setText(
+            tr("Runs outside Sandbox", "Thực thi ngoài Sandbox")
+            if enabled
+            else tr("Managed locally", "Quản lý tại máy")
+            if enabled is False
+            else tr("Check access in Permissions", "Kiểm tra trong Quyền truy cập")
+        )
         if enabled:
-            expires = time.strftime("%H:%M", time.localtime(grant["expires_at"]))
+            expires_at = grant.get("expires_at")
+            expires = (
+                time.strftime("%H:%M", time.localtime(expires_at))
+                if expires_at
+                else "—"
+            )
             detail = tr(
                 f"Active until {expires}. Files, commands, screenshots and desktop input are available within your Windows account.",
                 f"Đến {expires}. Cho phép dùng tệp, lệnh, ảnh chụp và chuột, phím trong tài khoản Windows.",
@@ -881,6 +971,7 @@ class Workspace(DesktopWindow):
         if not self.pairing or self.probe:
             return
         pair = self.pairing
+        self.mcp_verified = False
         self.checked_at = time.monotonic()
         self.diagnostics = (pair, tr("Checking connection…", "Đang kiểm tra kết nối…"))
 
@@ -909,6 +1000,7 @@ class Workspace(DesktopWindow):
                     "Chờ liên kết tài khoản. Mở Thiết lập để tiếp tục.",
                 )
             elif report.get("authenticated_mcp_verified"):
+                self.mcp_verified = True
                 detail = tr(
                     "Agent online · Recent authenticated MCP call verified",
                     "Agent trực tuyến · Đã xác minh lời gọi MCP gần đây",
@@ -930,11 +1022,12 @@ class Workspace(DesktopWindow):
         self.refresh()
 
     def operation_error(self, message):
+        # Local service errors carry recovery instructions, including uncertain
+        # invitation outcomes that must never be retried blindly. QLabel uses
+        # plain text; this is shown only to the owner, never exported to logs.
         self.warn(
-            tr(
-                "Action failed. Check the device pairing and Windows permissions.",
-                "Thao tác thất bại. Kiểm tra ghép nối và quyền Windows.",
-            )
+            tr("Action could not finish. ", "Chưa thể hoàn tất thao tác. ")
+            + str(message)
         )
 
     def toggle_connection(self):
@@ -977,7 +1070,7 @@ class Workspace(DesktopWindow):
         if self.host.get("enabled"):
             self.stop_host_local()
         else:
-            self.open_advanced(5)
+            self.go("computer")
 
     def stop_host_local(self):
         try:
@@ -985,8 +1078,10 @@ class Workspace(DesktopWindow):
                 self.agent.state / "host-settings.json", {"enabled": False}
             )
             self.refresh()
-            if self.host.get("sessions"):
-                self.run_background(lambda: host_client.command(self.agent, "stop_all"))
+            # A failed health read cannot prove there are no sessions. An
+            # explicit local stop also requests cleanup from the owned worker;
+            # revocation above remains immediate while another action is busy.
+            self.run_background(lambda: host_client.command(self.agent, "stop_all"))
         except Exception:
             self.warn()
 
@@ -1034,17 +1129,33 @@ class Workspace(DesktopWindow):
         self.refresh()
 
     def open_advanced(self, page):
-        if self.advanced is None:
-            from .manager import MainWindow
+        """Compatibility route for saved callers; all tools use this window."""
+        routes = ("projects", "approvals", "jobs", "permissions", "devices", "computer")
+        self.go(routes[page])
+        self.show_manager(self.stack.currentIndex())
 
-            self.advanced = MainWindow(self.agent.home, self.controller)
-            self.advanced.workspace = self
-        self.advanced.timer.start(1500)
-        self.advanced.refresh()
-        self.advanced.navigate(page)
-        self.advanced.showNormal()
-        self.advanced.raise_()
-        self.advanced.activateWindow()
+    def open_quick_controls(self):
+        self.show_quick()
+
+    def focus_job_search(self):
+        self.go("jobs")
+        self.project_tools.job_search.setFocus()
+        self.project_tools.job_search.selectAll()
+
+    def open_url(self, url):
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+
+        if not QDesktopServices.openUrl(QUrl(url)):
+            QMessageBox.warning(
+                self,
+                tr("Could not open link", "Không mở được liên kết"),
+                tr(
+                    "Open this address in your web browser:\n",
+                    "Mở địa chỉ này trong trình duyệt:\n",
+                )
+                + url,
+            )
 
     def show_manager(self, page=0):
         self.navigate(page)
@@ -1066,10 +1177,8 @@ class Workspace(DesktopWindow):
         q.connect_button.setEnabled(not self.busy)
         q.settings_button.setEnabled(not self.busy)
         q.setup_button.setEnabled(not self.busy)
-        q.control_state.set_status(
-            self.glances[0].text(), "paused" if self.paused else "neutral"
-        )
-        q.control_hint.setText(self.pause.toolTip())
+        q.control_state.set_status(*self.computer_tools.desktop_state_pill._status)
+        q.control_hint.setText(self.computer_tools.desktop_pause_status.text())
         q.pause_button.setEnabled(self.paused is not True)
         q.resume_button.setEnabled(self.paused is True)
         sessions = self.host.get("sessions", [])
@@ -1077,8 +1186,14 @@ class Workspace(DesktopWindow):
         q.handoff_button.setText(
             tr("Return to AI", "Trả về AI")
             if self._browser_handed_off
-            else tr("Browser sign-in", "Đăng nhập")
+            else tr("Sign in", "Đăng nhập")
         )
+        q.handoff_button.setAccessibleName(
+            tr("Return browser to AI", "Trả trình duyệt về AI")
+            if self._browser_handed_off
+            else tr("Sign in to UDB browser", "Đăng nhập trình duyệt UDB")
+        )
+        q.handoff_button.setToolTip(q.handoff_button.accessibleName())
         q.handoff_button.setEnabled(ready and not closing)
         q.stop_button.setEnabled(bool(self.host.get("enabled") or sessions))
 
